@@ -28,6 +28,9 @@ jobs:
       - uses: https://gitea.wstation.jarivm.be/lab/ci/python@main
         with:
           working-directory: backend
+          # backend/uv.lock locks no dependencies (pyproject.toml has no [project]), so the
+          # action's `uv sync` installs nothing. The real dependencies are in requirements-dev.txt.
+          post-install: uv pip install -q -r requirements-dev.txt
       # `:/` anchors each path to the repo root, so frontend/ paths match from backend/.
       # `git status`, not `git diff`, so an untracked new artifact fails the check too.
       - name: Contract artifacts are in sync with their sources
