@@ -28,9 +28,8 @@ jobs:
       - uses: https://gitea.wstation.jarivm.be/lab/ci/python@main
         with:
           working-directory: backend
-      # The contract artifacts are generated from Python sources and read by the
-      # companion app and the web frontend. Regenerate them and fail if anything
-      # moves, untracked files included (`git status`, not `git diff`).
+      # `:/` anchors each path to the repo root, so frontend/ paths match from backend/.
+      # `git status`, not `git diff`, so an untracked new artifact fails the check too.
       - name: Contract artifacts are in sync with their sources
         working-directory: backend
         run: |
