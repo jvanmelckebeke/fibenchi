@@ -53,7 +53,7 @@ pnpm run build                    # TypeScript check + Vite build
 
 Both formatters are enforced: unformatted code fails `pnpm run lint` and the backend's `ruff format --check`, so run `pnpm run format` / `ruff format .` before committing. `.git-blame-ignore-revs` lists the mass-reformat commits; run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once per clone so `git blame` skips them.
 
-**CI** (`.github/workflows/ci.yaml`): runs `ruff check`, `ruff format --check` and `pytest` (backend), `pnpm lint` (eslint + prettier) + `pnpm build` + `pnpm test` (frontend), then builds/pushes a Docker image to GHCR. Push to `main` tags `latest`, push to `dev` tags `dev`.
+**CI** has two halves. PRs on Gitea run `.gitea/workflows/required.yml`, tests only: `ruff check`, `ruff format --check`, the contract-artifact drift check, `pytest` and `pip-audit` (backend), `pnpm lint` + `pnpm build` + `pnpm test` (frontend), and the `contract/` build and version-bump check. The push mirror triggers `.github/workflows/ci.yaml` on GitHub, which repeats those checks, publishes `contract/` to npm, and builds/pushes the Docker image to GHCR. Push to `main` tags `latest`, push to `dev` tags `dev`. A change to a check goes in both files.
 
 ## Branching Strategy
 
