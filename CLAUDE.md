@@ -57,9 +57,11 @@ Both formatters are enforced: unformatted code fails `pnpm run lint` and the bac
 
 ## Branching Strategy
 
-Two long-lived branches: `main` (production, `fibenchi:latest`) and `dev` (staging, `fibenchi:dev`).
+Two long-lived branches: `main` (`fibenchi:latest`) and `dev` (`fibenchi:dev`).
 
-**For larger or risky changes** (schema migrations, multi-file refactors, new features that touch core logic): **always ask the user whether to PR into `dev` instead of `main`**. These changes can break the running production instance, so they should be validated on `dev` first. The flow is: feature branch → PR to `dev` → test on dev environment → PR `dev` into `main`.
+There is one deployed instance and it runs `fibenchi:dev`. Nothing redeploys on a merge to `main`. `main` is the known-good entry point for someone who finds the repo and wants to try it, so a `dev` into `main` PR curates what a newcomer sees. Its quality bar is that a fresh clone comes up from nothing: migrations `0001` to head on an empty database, an accurate README, and a first run with no `.env` and no seeded data. Don't preflight a promotion for deployment risk.
+
+**For larger or risky changes** (schema migrations, multi-file refactors, new features that touch core logic): **always ask the user whether to PR into `dev` instead of `main`**. These changes run on the deployed `dev` instance first, so `main` only gets code that has run there. The flow is: feature branch → PR to `dev` → test on dev environment → PR `dev` into `main`.
 
 **For small, safe changes** (docs, CI tweaks, single-file fixes with passing tests): PR directly to `main` is fine, but `dev` must be kept in sync afterward.
 
@@ -94,6 +96,8 @@ Two long-lived branches: `main` (production, `fibenchi:latest`) and `dev` (stagi
 - `domain/` — application-level models that are neither DB rows (`models/`) nor API contracts (`schemas/`); anything may depend on this layer. `domain/instrument.py`: `classify(ticker) -> Instrument` (`AssetKind` + calendar + currency, decided in one pass — the single place ticker shape is interpreted; downstream asks `ref.kind.is_future` etc., never re-inspects characters; `classify` lazy-imports the listing tables, the one seam keeping domain ↔ market_calendar package inits acyclic). `AssetRef` (`domain/assetref.py`) is *the* asset identity in application code: a `str` subclass (drop-in for plain ticker strings — equality/hash are the ticker's) that knows its instrument traits (`AssetRef("IWDA.AS").venue`, `.currency`, `.calendar_name`, `.kind` — an `AssetKind`: equity/index/crypto/fx/future/unknown) and optionally carries the stored asset `id` (`AssetRef.of(asset)`, built while the ORM row is live). Pipelines and batch loops carry `AssetRef`, never ORM `Asset` rows or loose `(asset_id, symbol)` scalars — ORM instances expire on rollback/commit mid-batch-loop and then raise MissingGreenlet on attribute access.
 - `services/market_calendar/` — venue trading-calendar package under `AssetRef`: `listings.py` (pure venue trait data: `SUFFIX_LISTINGS` with calendar+currency per suffix, index table, `EXTENDED_HOURS`), `venue.py`, `schedule.py` (`any_venue_open` gate, `schedule_poll_hint`); public API re-exported from `__init__`. `Venue` (cached per calendar, over `exchange_calendars`) answers session questions for the σ-Move gap guard (`session_dates_for_index` → `compute_indicators(df, session_dates=...)`, so holidays aren't mistaken for feed holes) and schedule questions: `is_open`/`next_open`/`next_close`/`previous_close` and `phase()` (`premarket|open|aftermarket|closed`; extended windows are `EXTENDED_HOURS` data anchored to actual open/close, half-day-aware, US-only). Fail-safe: unknown venue or out-of-range query returns `None` and callers fall back to business-day heuristics; the quote feed's `market_state` remains the live authority.
 - `services/entity_lookups.py` — Canonical lookup helpers: `find_asset()` returns `None` (for ephemeral price fetches of untracked symbols like ETF holdings), `get_asset()`/`get_group()`/`get_pseudo_etf()` raise HTTP 404.
+- Vocabularies: a closed set the app owns (phases, sessions) is one `StrEnum` in `app/domain/`, never the same strings redefined per module. A set the provider owns (Yahoo `market_state` codes) stays raw strings behind a trait table with a conservative fallback, so a new provider value degrades instead of failing validation.
+- Price sources: `services/price_providers/` holds the `PriceProvider` ABC and its Yahoo implementation, and the ABC is the seam for another provider. Fibenchi is a planned consumer of the shared IBKR gateway (`../ibkr-gateway`) and never connects to IB Gateway itself. The gateway's `claudedocs/design.md` says what it will serve fibenchi.
 - `utils.py` — `async_threadable` decorator (wraps sync functions for `asyncio.to_thread`), `TTLCache` class.
 - `constants.py` — `PERIOD_DAYS` (period string → calendar days), `WARMUP_DAYS` (derived from max indicator warmup periods).
 
@@ -169,7 +173,7 @@ the split heal quietly stops examining 3:2 splits.
 someone would reach for it. `normalize/splits.py` explains why there is no applied-splits
 table — that paragraph is the reason nobody has added one.
 
-Nothing else does. In particular: don't restate the mechanism beside the
+Nothing else does. No issue or PR refs (`#658`) in comments, and no comment that tells the story of the bug behind the code. State what holds now and why the obvious alternative is wrong. Some older comments break this; match the rule, and don't retrofit them unasked. In particular: don't restate the mechanism beside the
 mechanism, and don't state one idea in the module docstring, again above the
 constant, and a third time in the function that uses it. Pick the single place
 a reader arrives from.
