@@ -1,0 +1,83 @@
+name: fibenchi
+networks:
+  default:
+    name: fibenchi
+services:
+  fibenchi:
+    image: gitea.wstation.jarivm.be/lab/fibenchi:06fb36b4c65d5533a1fcbbfca54708face1f62b6@sha256:bdc071688e72794c5c0aec722b7a1320658dab2d8e2ebe30a3befa4ad06e83e6
+    container_name: fibenchi
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1.5G
+        reservations:
+          memory: 128M
+    user: appuser
+    networks:
+      - default
+    environment:
+      TZ: Europe/Brussels
+      POSTGRES_DB: fibenchi
+      POSTGRES_USER: fibenchi
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      DATABASE_URL: postgresql+asyncpg://fibenchi:${DATABASE_URL_0}@fibenchi-db:5432/fibenchi
+      REFRESH_CRON: 0 23 * * *
+    depends_on:
+      fibenchi-db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python -c "import urllib.request;
+          urllib.request.urlopen('http://localhost:8000/api/health')"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=fibenchi
+      - traefik.http.routers.fibenchi-tls.rule=Host(`fibenchi.wstation.jarivm.be`)
+      - traefik.http.routers.fibenchi-tls.entrypoints=websecure
+      - traefik.http.services.fibenchi.loadbalancer.server.port=8000
+      - iac.backup.hash=fcb5bb60823ee021ba7c1f35381d18900fa54dcb3d78e9e8365aa9373f3f4547
+  fibenchi-db:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    container_name: fibenchi-db
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 1G
+        reservations:
+          memory: 64M
+    networks:
+      - default
+    environment:
+      TZ: Europe/Brussels
+      POSTGRES_DB: fibenchi
+      POSTGRES_USER: fibenchi
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - /mnt/disks/nvme1/static/fibenchi-postgres:/var/lib/postgresql/data
+    pre_start:
+      - image: busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+        user: 0:0
+        entrypoint:
+          - chown
+        command:
+          - 70:70
+          - /var/lib/postgresql/data
+        labels:
+          traefik.enable: "false"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U fibenchi -d fibenchi
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
