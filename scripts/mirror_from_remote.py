@@ -18,7 +18,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-REMOTE = "http://fibenchi.wstation.lan"
+REMOTE = "https://fibenchi.wstation.jarivm.be"
 LOCAL = "http://localhost:18000"
 TIMEOUT = 35  # Yahoo validation on asset-create can be slow.
 
