@@ -32,7 +32,7 @@ A self-hosted investment research dashboard for tracking stocks, ETFs, and custo
 | Mobile   | React Native + Expo (separate `fibenchi-app` repo) |
 | Charts   | lightweight-charts v5 |
 | Data     | Yahoo Finance via yahooquery |
-| Infra    | Docker Compose, GitHub Actions CI/CD, GHCR |
+| Infra    | Docker Compose, Gitea and GitHub Actions, Pulumi |
 
 ## Quick Start
 
@@ -61,7 +61,7 @@ A multi-stage Dockerfile builds the React SPA and bundles it into the Python ima
 docker compose -f docker-compose.prod.yaml up -d
 ```
 
-This exposes the app on port `18000`. Pre-built images are published to GHCR on every merge to `main`.
+This exposes the app on port `18000`.
 
 > **Security note:** The API has no built-in authentication. Deploy behind a reverse proxy (Traefik, nginx, Caddy) or VPN when exposing to a network. Change the default database credentials in production by setting `DATABASE_URL` in your `.env`.
 
@@ -125,5 +125,7 @@ fibenchi/
 ├── docker-compose.yaml        # Dev environment
 ├── docker-compose.prod.yaml
 ├── Dockerfile                 # Multi-stage production build
-└── .github/workflows/         # CI: test + build + push to GHCR
+├── .orch/iac/                 # Pulumi program that deploys the live instance
+├── .gitea/workflows/          # CI on pull requests, and the deploy on a merge to dev
+└── .github/workflows/         # CI on the GitHub mirror, and the npm publish of contract/
 ```

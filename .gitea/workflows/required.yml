@@ -1,6 +1,5 @@
-# Tests only. The ghcr image build and the npm publish stay in
-# .github/workflows/ci.yaml, which the push mirror to GitHub triggers, so
-# nothing here deploys or publishes.
+# Tests only. The npm publish stays in .github/workflows/ci.yaml, which the push
+# mirror to GitHub triggers, and iac.yml deploys, so nothing here does either.
 on:
   pull_request:
 
@@ -66,6 +65,16 @@ jobs:
         uses: https://gitea.wstation.jarivm.be/lab/ci/node@main
         with:
           working-directory: frontend
+
+  iac:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+      - name: Type-check the iac program
+        uses: https://gitea.wstation.jarivm.be/lab/ci/node@main
+        with:
+          working-directory: .orch/iac
 
   contract:
     runs-on: ubuntu-latest
