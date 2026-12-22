@@ -53,13 +53,15 @@ pnpm run build                    # TypeScript check + Vite build
 
 Both formatters are enforced: unformatted code fails `pnpm run lint` and the backend's `ruff format --check`, so run `pnpm run format` / `ruff format .` before committing. `.git-blame-ignore-revs` lists the mass-reformat commits; run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once per clone so `git blame` skips them.
 
-**CI** has two halves. PRs on Gitea run `.gitea/workflows/required.yml`, tests only: `ruff check`, `ruff format --check`, the contract-artifact drift check, `pytest` and `pip-audit` (backend), `pnpm lint` + `pnpm build` + `pnpm test` (frontend), and the `contract/` build and version-bump check. The push mirror triggers `.github/workflows/ci.yaml` on GitHub, which repeats those checks, publishes `contract/` to npm, and builds/pushes the Docker image to GHCR. Push to `main` tags `latest`, push to `dev` tags `dev`. A change to a check goes in both files.
+**CI** has two halves. PRs on Gitea run `.gitea/workflows/required.yml`, tests only: `ruff check`, `ruff format --check`, the contract-artifact drift check, `pytest` and `pip-audit` (backend), `pnpm lint` + `pnpm build` + `pnpm test` (frontend), the type check of `.orch/iac`, and the `contract/` build and version-bump check. The push mirror triggers `.github/workflows/ci.yaml` on GitHub, which repeats the app and contract checks and publishes `contract/` to npm. A change to one of those checks goes in both files.
+
+**Deploy:** a merge into `dev` runs `.gitea/workflows/iac.yml`, which builds the root `Dockerfile` as `lab/fibenchi` and applies `.orch/iac/` to wstation: `fibenchi` and its Postgres `fibenchi-db`. No image is published for `main`.
 
 ## Branching Strategy
 
-Two long-lived branches: `main` (`fibenchi:latest`) and `dev` (`fibenchi:dev`).
+Two long-lived branches: `main` and `dev`.
 
-There is one deployed instance and it runs `fibenchi:dev`. Nothing redeploys on a merge to `main`. `main` is the known-good entry point for someone who finds the repo and wants to try it, so a `dev` into `main` PR curates what a newcomer sees. Its quality bar is that a fresh clone comes up from nothing: migrations `0001` to head on an empty database, an accurate README, and a first run with no `.env` and no seeded data. Don't preflight a promotion for deployment risk.
+There is one deployed instance and it runs `dev`. Nothing redeploys on a merge to `main`. `main` is the known-good entry point for someone who finds the repo and wants to try it, so a `dev` into `main` PR curates what a newcomer sees. Its quality bar is that a fresh clone comes up from nothing: migrations `0001` to head on an empty database, an accurate README, and a first run with no `.env` and no seeded data. Don't preflight a promotion for deployment risk.
 
 **For larger or risky changes** (schema migrations, multi-file refactors, new features that touch core logic): **always ask the user whether to PR into `dev` instead of `main`**. These changes run on the deployed `dev` instance first, so `main` only gets code that has run there. The flow is: feature branch → PR to `dev` → test on dev environment → PR `dev` into `main`.
 
