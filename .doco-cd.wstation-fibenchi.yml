@@ -1,0 +1,11 @@
+name: fibenchi
+working_dir: fibenchi
+environment:
+  HOME: /home/jari
+external_secrets:
+  POSTGRES_PASSWORD: kv:creds:wstation/repo/jvanmelckebeke-fibenchi/db:password
+  DATABASE_URL_0: kv:creds:wstation/repo/jvanmelckebeke-fibenchi/db:password
+timeout: 10m
+retry:
+  limit: 3
+  delay: 1m
