@@ -58,12 +58,15 @@ The app will be available at:
 A multi-stage Dockerfile builds the React SPA and bundles it into the Python image, which serves both the API and frontend:
 
 ```bash
+# Sets POSTGRES_PASSWORD, which this compose file requires. Change it from the default.
+cp .env.example .env
+
 docker compose -f docker-compose.prod.yaml up -d
 ```
 
 This exposes the app on port `18000`.
 
-> **Security note:** The API has no built-in authentication. Deploy behind a reverse proxy (Traefik, nginx, Caddy) or VPN when exposing to a network. Change the default database credentials in production by setting `DATABASE_URL` in your `.env`.
+> **Security note:** The API has no built-in authentication. Deploy behind a reverse proxy (Traefik, nginx, Caddy) or VPN when exposing to a network. Change the default database password in production by setting `POSTGRES_PASSWORD` in your `.env` before the first start.
 
 ## Configuration
 
@@ -71,7 +74,9 @@ Environment variables (see `.env.example`):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `DATABASE_URL` | `postgresql+asyncpg://fibenchi:fibenchi@db:5432/fibenchi` | PostgreSQL connection string |
+| `POSTGRES_USER` | `fibenchi` | Database user. Only `docker-compose.prod.yaml` reads it |
+| `POSTGRES_PASSWORD` | none (`.env.example` sets `fibenchi`) | Database password, required in production. Only `docker-compose.prod.yaml` reads it |
+| `POSTGRES_DB` | `fibenchi` | Database name. Only `docker-compose.prod.yaml` reads it |
 | `REFRESH_CRON` | `0 23 * * *` | Cron schedule for daily price sync |
 
 ## Development
