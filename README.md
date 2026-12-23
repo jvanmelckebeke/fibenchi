@@ -75,7 +75,7 @@ Environment variables (see `.env.example`):
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `POSTGRES_USER` | `fibenchi` | Database user. Only `docker-compose.prod.yaml` reads it |
-| `POSTGRES_PASSWORD` | `fibenchi` | Database password, required in production. Only `docker-compose.prod.yaml` reads it |
+| `POSTGRES_PASSWORD` | none (`.env.example` sets `fibenchi`) | Database password, required in production. Only `docker-compose.prod.yaml` reads it |
 | `POSTGRES_DB` | `fibenchi` | Database name. Only `docker-compose.prod.yaml` reads it |
 | `REFRESH_CRON` | `0 23 * * *` | Cron schedule for daily price sync |
 
