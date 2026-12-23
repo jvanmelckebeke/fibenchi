@@ -90,3 +90,11 @@ jobs:
       - name: Version is bumped when the contract changes
         working-directory: contract
         run: node scripts/check-version.mjs origin/${{ github.base_ref }}
+
+  landing:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+      - name: landing action checks .orch/landing/targets.yaml
+        uses: https://gitea.wstation.jarivm.be/lab/ci/landing@main
