@@ -74,7 +74,9 @@ Environment variables (see `.env.example`):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `DATABASE_URL` | `postgresql+asyncpg://fibenchi:fibenchi@db:5432/fibenchi` | PostgreSQL connection string |
+| `POSTGRES_USER` | `fibenchi` | Database user. Only `docker-compose.prod.yaml` reads it |
+| `POSTGRES_PASSWORD` | `fibenchi` | Database password, required in production. Only `docker-compose.prod.yaml` reads it |
+| `POSTGRES_DB` | `fibenchi` | Database name. Only `docker-compose.prod.yaml` reads it |
 | `REFRESH_CRON` | `0 23 * * *` | Cron schedule for daily price sync |
 
 ## Development
