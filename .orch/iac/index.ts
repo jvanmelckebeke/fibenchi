@@ -10,12 +10,12 @@ const database = {
   POSTGRES_PASSWORD: password,
 };
 
-// No `auth`: the app has no login, and only the tailnet and LAN reach it.
 new WebService("fibenchi", {
   image: { build: "lab/fibenchi" },
   machine: "wstation",
   host: "fibenchi.wstation.jarivm.be",
   port: 8000,
+  ungated: "no login; tailnet and LAN only; Jari keeps it open",
   user: "appuser",
   resources: { limits: { cpus: "1.0", memory: "1.5G" }, reservations: { memory: "128M" } },
   healthcheck: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')\""],
