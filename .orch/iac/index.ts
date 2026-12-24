@@ -15,7 +15,8 @@ new WebService("fibenchi", {
   machine: "wstation",
   host: "fibenchi.wstation.jarivm.be",
   port: 8000,
-  ungated: "no login; tailnet and LAN only; Jari keeps it open",
+  // No login: only the tailnet and LAN reach it.
+  auth: false,
   user: "appuser",
   resources: { limits: { cpus: "1.0", memory: "1.5G" }, reservations: { memory: "128M" } },
   healthcheck: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')\""],
