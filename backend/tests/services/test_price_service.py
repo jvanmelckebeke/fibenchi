@@ -290,9 +290,10 @@ async def test_backfill_keeps_the_stored_bar_of_today(db, backfill):
     repo = PriceRepository(db)
     prices = await repo.list_by_asset(asset.id)
     _earliest_date_cache.clear()
+    provider = _RangeProvider()
 
     with (
-        patch("app.services.price_sync.get_price_provider", return_value=_RangeProvider()),
+        patch("app.services.price_sync.get_price_provider", return_value=provider),
         patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=1),
     ):
         if backfill == "period":
@@ -300,6 +301,7 @@ async def test_backfill_keeps_the_stored_bar_of_today(db, backfill):
         else:
             await _ensure_warmup_prices(db, asset, prices, date.today())
 
+    assert provider.last == date.today()
     assert [p.date for p in await repo.list_by_asset(asset.id)] == [date.today()]
 
 

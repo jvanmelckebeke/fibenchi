@@ -2,6 +2,7 @@
 
 import logging
 from datetime import date
+from typing import NamedTuple
 
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -86,7 +87,7 @@ def drop_unsettled_last_bar(
     last_close = float(df.iloc[-1]["close"])
     prev_bar_close = float(df.iloc[-2]["close"])
     last_bar_dt = df.index[-1]
-    last_bar_date = last_bar_dt.date() if hasattr(last_bar_dt, "date") else last_bar_dt
+    last_bar_date = _index_date(last_bar_dt)
 
     # The bar's own date, where we have it, settles which session it is —
     # direct evidence, so it is consulted before the close heuristic rather
@@ -157,8 +158,21 @@ def drop_unsettled_last_bar(
 # A per-symbol reconciliation anchor: (price, previous_close, market_state,
 # session_date). ``session_date`` is the exchange-local date of the live
 # session, used to keep a completed bar Yahoo's feed hasn't superseded yet.
-Anchor = tuple[float | None, float | None, str | None, date | None]
-_NO_ANCHOR: Anchor = (None, None, None, None)
+class Anchor(NamedTuple):
+    """What the live quote says about a symbol's current session."""
+
+    price: float | None
+    previous_close: float | None
+    market_state: str | None
+    session_date: date | None
+
+
+_NO_ANCHOR = Anchor(None, None, None, None)
+
+
+def _index_date(label) -> date:
+    """The calendar date of a frame index label, which may be a timestamp."""
+    return label.date() if hasattr(label, "date") else label
 
 
 def _as_date(value: str | None) -> date | None:
@@ -191,7 +205,7 @@ async def _quote_anchors(
             exc_info=True,
         )
         return {}
-    return {q.symbol: (q.price, q.previous_close, q.market_state, _as_date(q.session_date)) for q in quotes}
+    return {q.symbol: Anchor(q.price, q.previous_close, q.market_state, _as_date(q.session_date)) for q in quotes}
 
 
 def _drop_unanchored_trailing_bar(df: pd.DataFrame, ref: AssetRef) -> pd.DataFrame:
@@ -209,7 +223,7 @@ def _drop_unanchored_trailing_bar(df: pd.DataFrame, ref: AssetRef) -> pd.DataFra
     if df.empty:
         return df
     last_dt = df.index[-1]
-    last_date = last_dt.date() if hasattr(last_dt, "date") else last_dt
+    last_date = _index_date(last_dt)
     venue = getattr(ref, "venue", None)
     today = (venue.local_date() if venue is not None else None) or date.today()
     if last_date < today:
@@ -239,7 +253,7 @@ def _frame_reaches_present(df: pd.DataFrame, ref: AssetRef) -> bool:
     if df.empty:
         return False
     last_dt = df.index[-1]
-    last_date = last_dt.date() if hasattr(last_dt, "date") else last_dt
+    last_date = _index_date(last_dt)
     if not isinstance(last_date, date):
         return False
     venue = getattr(ref, "venue", None)
@@ -295,7 +309,7 @@ async def _drop_and_persist(
     dropped = len(kept) < len(df)
     if not kept.empty and (dropped or _frame_reaches_present(df, ref)):
         last_kept = kept.index[-1]
-        last_kept = last_kept.date() if hasattr(last_kept, "date") else last_kept
+        last_kept = _index_date(last_kept)
         removed = await PriceRepository(db).delete_prices_after(ref.id, last_kept)
         if removed:
             _invalidate_price_caches(ref)
