@@ -11,9 +11,6 @@ from app.domain import AssetRef
 from app.domain.market_state import is_session_forming
 from app.repositories.asset_repo import AssetRepository
 from app.repositories.price_repo import PriceRepository
-from app.services.companion_pulse_service import invalidate_pulse_cache
-from app.services.compute.group import invalidate_indicator_cache
-from app.services.move_scale_service import invalidate_move_scale_cache
 from app.services.price_providers import PriceProvider, get_price_provider
 
 logger = logging.getLogger(__name__)
@@ -311,8 +308,6 @@ async def _drop_and_persist(
         last_kept = kept.index[-1]
         last_kept = _index_date(last_kept)
         removed = await PriceRepository(db).delete_prices_after(ref.id, last_kept)
-        if removed:
-            _invalidate_price_caches(ref)
         if removed and not dropped:
             logger.info(
                 "%s: purged %d orphaned row(s) after %s — the provider no longer "
@@ -446,30 +441,5 @@ async def sync_all_prices(db: AsyncSession, period: str = "1y") -> dict[str, int
 
 
 async def _upsert_prices(db: AsyncSession, ref: AssetRef, df: pd.DataFrame) -> int:
-    """Upsert price rows from a DataFrame. Returns row count.
-
-    Every write path funnels through here.
-    """
-    count = await PriceRepository(db).upsert_prices(ref, df)
-    if count:
-        _invalidate_price_caches(ref)
-    return count
-
-
-async def delete_stored_bars(db: AsyncSession, ref: AssetRef, dates: list[date]) -> int:
-    """Delete the bars on ``dates``. Returns row count."""
-    removed = await PriceRepository(db).delete_prices_on(ref.id, dates)
-    if removed:
-        _invalidate_price_caches(ref)
-    return removed
-
-
-def _invalidate_price_caches(ref: AssetRef) -> None:
-    """Tell the caches built on stored prices that a symbol's series changed.
-
-    Their keys can't notice a corrected value, a backfilled interior session or
-    a deleted bar on their own.
-    """
-    invalidate_indicator_cache([ref])
-    invalidate_pulse_cache([ref])
-    invalidate_move_scale_cache([ref])
+    """Upsert price rows from a DataFrame. Returns row count."""
+    return await PriceRepository(db).upsert_prices(ref, df)

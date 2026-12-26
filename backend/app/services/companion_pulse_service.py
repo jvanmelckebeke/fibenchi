@@ -11,14 +11,13 @@ closes pass through as stored.
 
 import asyncio
 import datetime
-from collections.abc import Iterable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain import AssetRef
 from app.models import PriceHistory
 from app.repositories.asset_repo import AssetRepository
-from app.repositories.price_repo import PriceRepository
+from app.repositories.price_repo import PriceRepository, price_revisions
 from app.schemas.companion import (
     PULSE_VERSION,
     CompanionPulse,
@@ -39,19 +38,10 @@ TAIL_BARS = 2
 
 _VNR = INDICATOR_REGISTRY["vnr"]
 
-# Keyed like the batch indicator cache: (frozenset of symbols, latest stored
-# bar date). Every price write calls invalidate_pulse_cache, and the refresh
-# jobs re-warm it afterwards, so the TTL only has to outlast the gap between
+# Keyed like the batch indicator cache: (symbols, latest stored bar date, price
+# revisions). The refresh jobs re-warm it after their writes, so the TTL only has to outlast the gap between
 # refreshes for the first app open of the morning to find it warm.
 _pulse_cache: TTLCache = TTLCache(default_ttl=24 * 3600, max_size=4)
-
-
-def invalidate_pulse_cache(symbols: Iterable[str]) -> int:
-    """Drop cached bundles covering any of ``symbols``. Returns entries removed."""
-    wanted = {str(s) for s in symbols}
-    if not wanted:
-        return 0
-    return _pulse_cache.invalidate(lambda key: bool(key[0] & wanted))
 
 
 def _round(value, column: str) -> float | None:
@@ -116,8 +106,9 @@ def _assemble(
 async def build_pulse(db: AsyncSession) -> CompanionPulse:
     """The pulse for every tracked symbol, from cache when the book and its bars are unchanged."""
     refs = [ref for ref in await AssetRepository(db).list_in_any_group_or_thesis_refs() if ref.id is not None]
+    revisions = price_revisions(ref.id for ref in refs)
     latest_date = await PriceRepository(db).get_latest_date([ref.id for ref in refs])
-    cache_key = (frozenset(ref.symbol for ref in refs), latest_date)
+    cache_key = (frozenset(ref.symbol for ref in refs), latest_date, revisions)
 
     cached = _pulse_cache.get_value(cache_key)
     if cached is not None:

@@ -1,29 +1,19 @@
 """Move scales for every tracked symbol, shared by the web board and the companion pulse."""
 
 import asyncio
-from collections.abc import Iterable
 
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain import AssetRef
 from app.repositories.asset_repo import AssetRepository
-from app.repositories.price_repo import PriceRepository
+from app.repositories.price_repo import PriceRepository, price_revisions
 from app.schemas.companion import MoveScales
 from app.services.compute.move_scale import move_scale_history_start, move_scales
 from app.utils import TTLCache
 
-# Keyed and invalidated like the pulse cache: (frozenset of symbols, latest
-# stored bar date), dropped by every price write and re-warmed with the pulse.
+# Keyed like the pulse cache and re-warmed with it.
 _move_scale_cache: TTLCache = TTLCache(default_ttl=24 * 3600, max_size=4)
-
-
-def invalidate_move_scale_cache(symbols: Iterable[str]) -> int:
-    """Drop cached scales covering any of ``symbols``. Returns entries removed."""
-    wanted = {str(s) for s in symbols}
-    if not wanted:
-        return 0
-    return _move_scale_cache.invalidate(lambda key: bool(key[0] & wanted))
 
 
 def _compute(refs: list[AssetRef], rows: list[tuple[int, object, float]]) -> dict[str, MoveScales]:
@@ -40,8 +30,9 @@ async def book_move_scales(db: AsyncSession) -> dict[str, MoveScales]:
     """symbol -> scales for every symbol in a group or thesis with stored closes."""
     refs = [ref for ref in await AssetRepository(db).list_in_any_group_or_thesis_refs() if ref.id is not None]
     ids = [ref.id for ref in refs]
+    revisions = price_revisions(ids)
     latest_date = await PriceRepository(db).get_latest_date(ids)
-    cache_key = (frozenset(ref.symbol for ref in refs), latest_date)
+    cache_key = (frozenset(ref.symbol for ref in refs), latest_date, revisions)
 
     cached = _move_scale_cache.get_value(cache_key)
     if cached is not None:
