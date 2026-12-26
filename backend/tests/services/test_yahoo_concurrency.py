@@ -1,8 +1,10 @@
 """Yahoo calls that overlap in time, against the real ``yahooquery.Ticker``."""
 
 import asyncio
+import json
 import threading
 from functools import partial
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 from urllib.parse import unquote
 
@@ -13,9 +15,16 @@ from app.services.yahoo import yahoo_client
 
 pytestmark = pytest.mark.asyncio(loop_scope="function")
 
+# Replies recorded from Yahoo: the quote endpoint and a 5-day daily chart per symbol.
+FIXTURES = Path(__file__).parent.parent / "fixtures" / "yahoo"
+
+
+def _recorded(name: str) -> dict:
+    return json.loads((FIXTURES / f"{name}.json").read_text())
+
 
 class _FakeSession:
-    """Answers quote and chart requests, holding chart replies until two calls
+    """Serves recorded replies by symbol, holding chart replies until two calls
     are in flight at once."""
 
     def __init__(self):
@@ -27,18 +36,15 @@ class _FakeSession:
             response.text = "crumb"
         elif "/chart/" in url:
             self._both_in_flight.wait()
-            meta = {
-                "dataGranularity": "1d",
-                "exchangeTimezoneName": "America/New_York",
-                "regularMarketTime": 1750257000,
-            }
-            bars = {k: [10.0, 11.0, 12.0] for k in ("open", "high", "low", "close", "volume")}
-            result = {"meta": meta, "timestamp": [1750084200, 1750170600, 1750257000], "indicators": {"quote": [bars]}}
-            response.url = f"{url}?symbol={unquote(url.rsplit('/', 1)[-1])}"
-            response.json.return_value = {"chart": {"result": [result], "error": None}}
+            symbol = unquote(url.rsplit("/", 1)[-1])
+            response.url = f"{url}?symbol={symbol}"
+            response.json.return_value = _recorded(f"chart_{symbol}")
         else:
-            quotes = [{"symbol": s, "currency": "USD"} for s in params["symbols"].split(",")]
-            response.json.return_value = {"quoteResponse": {"result": quotes, "error": None}}
+            wanted = params["symbols"].split(",")
+            reply = _recorded("quote")
+            body = reply["quoteResponse"]
+            body["result"] = [q for q in body["result"] if q["symbol"] in wanted]
+            response.json.return_value = reply
         return response
 
 
