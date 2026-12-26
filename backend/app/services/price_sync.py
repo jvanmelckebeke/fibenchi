@@ -356,23 +356,24 @@ async def sync_asset_prices(
     return await _drop_and_persist(db, ref, df, anchor)
 
 
-async def sync_asset_prices_range(db: AsyncSession, ref: AssetRef, start: date, end: date) -> int:
+async def sync_asset_prices_range(db: AsyncSession, ref: AssetRef, start: date, last: date) -> int:
     """Fetch and upsert price data for a date range. Returns number of rows upserted.
 
-    ``end`` is exclusive (Yahoo range semantics): a bar dated ``end`` itself
-    is not fetched — callers that need it must pass the day after.
+    ``start`` and ``last`` are both included.
+
+    A range that stops short of today is upserted as is: its bars are settled,
+    and it says nothing about later rows, so it must never purge them.
 
     A range that reaches today can include the current session's still-forming
     bar, exactly like a period fetch — this path used to upsert it raw, so any
     display/warmup backfill during market hours stored a live partial that
     drifted from the quote and blanked σ-Move for the rest of the session.
     Routing through the same anchor + drop + purge as ``sync_asset_prices``
-    closes that hole. Purely historical ranges (interior hole heals, bounded
-    backfills) skip the quote round-trip: every bar in them is settled.
+    closes that hole.
     """
     provider = get_price_provider()
-    df = await provider.fetch_history(ref, start=start, end=end)
-    if end < date.today():
+    df = await provider.fetch_history(ref, start=start, last=last)
+    if last < date.today():
         return await _upsert_prices(db, ref, df)
     anchor = (await _quote_anchors(provider, [ref])).get(ref, _NO_ANCHOR)
     return await _drop_and_persist(db, ref, df, anchor)

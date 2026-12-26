@@ -104,7 +104,7 @@ async def test_sync_returns_upsert_count(db):
 
 
 async def test_sync_range_passes_dates(db):
-    """sync_asset_prices_range passes start/end to fetch_history."""
+    """sync_asset_prices_range passes start/last to fetch_history."""
     asset = Asset(symbol="RNG", name="Range", type=AssetType.STOCK, currency="USD")
     db.add(asset)
     await db.flush()
@@ -117,7 +117,7 @@ async def test_sync_range_passes_dates(db):
     ):
         count = await sync_asset_prices_range(db, AssetRef.of(asset), start, end)
 
-    mock_prov.fetch_history.assert_awaited_once_with("RNG", start=start, end=end)
+    mock_prov.fetch_history.assert_awaited_once_with("RNG", start=start, last=end)
     assert count == 5
 
 
@@ -195,6 +195,30 @@ async def test_sync_range_to_today_without_quote_stores_settled_bars(db):
         await sync_asset_prices_range(db, AssetRef.of(asset), date(2026, 1, 1), date.today())
 
     assert captured["len"] == 3
+
+
+async def test_sync_range_ending_yesterday_keeps_the_stored_bar_of_today(db):
+    """Such a fetch says nothing about today."""
+    asset = Asset(symbol="RNG", name="Range", type=AssetType.STOCK, currency="USD")
+    db.add(asset)
+    await db.flush()
+    db.add(PriceHistory(asset_id=asset.id, date=date.today(), open=1, high=1, low=1, close=103.0, volume=0))
+    await db.commit()
+
+    df = _df_ending(date.today() - timedelta(days=1), [100.0, 101.0, 102.0])
+    quotes = [Quote(symbol="RNG", price=103.0, previous_close=102.0, market_state="CLOSED")]
+    mock_prov = _mock_provider(fetch_history=df, batch_fetch_quotes=quotes)
+
+    with (
+        patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
+        patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=3),
+    ):
+        await sync_asset_prices_range(
+            db, AssetRef.of(asset), date.today() - timedelta(days=30), date.today() - timedelta(days=1)
+        )
+
+    latest = await PriceRepository(db).get_latest_closes([asset.id])
+    assert latest[asset.id][0] == date.today()
 
 
 # --- _upsert_prices ---

@@ -7,11 +7,15 @@ import pandas as pd
 import pytest
 
 from app.domain import AssetRef
-from app.models import PriceHistory
+from app.models import Asset, AssetType, PriceHistory
+from app.repositories.price_repo import PriceRepository
+from app.schemas.quote import Quote
 from app.services.price_service import (
     _backfill_already_attempted,
     _display_start,
     _earliest_date_cache,
+    _ensure_prices,
+    _ensure_warmup_prices,
     _fetch_ephemeral,
     get_indicators,
     get_prices,
@@ -259,3 +263,48 @@ async def test_ensure_prices_does_not_cache_when_backfill_succeeds(mock_sync_ran
     # Cache should NOT be populated — more data might exist even further back
     cached = _earliest_date_cache.get_value(42)
     assert cached is None
+
+
+class _RangeProvider:
+    """One bar per day of the range asked for, both ends included."""
+
+    async def fetch_history(self, symbol, period="3mo", interval="1d", start=None, last=None):
+        self.last = last
+        days = [start + timedelta(days=i) for i in range((last - start).days + 1)]
+        bar = {"open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1}
+        return pd.DataFrame([bar] * len(days), index=days)
+
+    async def batch_fetch_quotes(self, symbols):
+        return [Quote(symbol=s, price=1.0, previous_close=1.0, market_state="CLOSED") for s in symbols]
+
+
+@pytest.mark.parametrize("backfill", ["period", "warmup"])
+async def test_backfill_keeps_the_stored_bar_of_today(db, backfill):
+    asset = Asset(symbol="RNG", name="Range", type=AssetType.STOCK, currency="USD")
+    db.add(asset)
+    await db.flush()
+    db.add(PriceHistory(asset_id=asset.id, date=date.today(), open=1, high=1, low=1, close=1, volume=1))
+    await db.commit()
+    repo = PriceRepository(db)
+    prices = await repo.list_by_asset(asset.id)
+    _earliest_date_cache.clear()
+
+    with (
+        patch("app.services.price_sync.get_price_provider", return_value=_RangeProvider()),
+        patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=1),
+    ):
+        if backfill == "period":
+            await _ensure_prices(db, asset, "1y")
+        else:
+            await _ensure_warmup_prices(db, asset, prices, date.today())
+
+    assert [p.date for p in await repo.list_by_asset(asset.id)] == [date.today()]
+
+
+async def test_untracked_chart_asks_up_to_today():
+    provider = _RangeProvider()
+    with patch("app.services.price_service.get_price_provider", return_value=provider):
+        df = await _fetch_ephemeral("RNG", "1mo")
+
+    assert provider.last == date.today()
+    assert df.index[-1] == date.today()

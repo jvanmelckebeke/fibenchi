@@ -58,7 +58,7 @@ async def _fetch_ephemeral(symbol: str, period: str, warmup: bool = False) -> pd
     start_date = date.today() - timedelta(days=days)
     try:
         provider = get_price_provider()
-        df = await provider.fetch_history(symbol.upper(), start=start_date, end=date.today())
+        df = await provider.fetch_history(symbol.upper(), start=start_date, last=date.today())
     except (ValueError, KeyError):
         raise HTTPException(404, f"No price data available for {symbol}")
 
