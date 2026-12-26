@@ -30,7 +30,7 @@ earnings days — so the provider's own frame is what settles each one.
 
 import logging
 import math
-from datetime import date, timedelta
+from datetime import date
 
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -207,7 +207,7 @@ async def heal_split_discontinuities(db: AsyncSession) -> dict[str, int]:
             df = await provider.fetch_history(
                 ref,
                 start=oldest,
-                end=date.today() + timedelta(days=1),
+                last=date.today(),
             )
             anchor = (await _quote_anchors(provider, [ref])).get(ref, _NO_ANCHOR)
             count = await _drop_and_persist(db, ref, df, anchor)

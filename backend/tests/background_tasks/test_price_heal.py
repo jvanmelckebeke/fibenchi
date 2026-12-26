@@ -437,21 +437,18 @@ async def _seed_with_hole(db, symbol="AAPL", frac=0.5):
 
 
 async def test_hole_heal_detects_and_refetches(db):
-    """A deleted mid-series session is detected and re-fetched with a padded
-    range: Yahoo's exclusive ``end`` means the newest hole must sit strictly
-    inside the requested window (staging regression 2026-08-05: fetching
-    exactly ``min(holes)..max(holes)`` never requested the newest hole, and
-    single-hole symbols asked for an empty range — "No data found")."""
+    """A deleted mid-series session is detected and re-fetched: the range ends
+    on the hole and starts early enough to hold bars Yahoo does have."""
     asset, hole = await _seed_with_hole(db)
     with patch.object(price_heal, "sync_asset_prices_range", new_callable=AsyncMock) as sync:
         sync.return_value = 1
         healed = await heal_interior_holes(db, force=True)
     assert healed == {asset.symbol: 1}
     sync.assert_awaited_once()
-    _, called_asset, start, end = sync.await_args.args
+    _, called_asset, start, last = sync.await_args.args
     assert called_asset.id == asset.id
     assert start == hole - timedelta(days=5)
-    assert end == hole + timedelta(days=1)
+    assert last == hole
 
 
 async def test_hole_heal_clean_series_no_fetch(db):
@@ -497,7 +494,7 @@ async def test_hole_heal_failure_does_not_abort_batch(db):
     await _seed_with_hole(db, "AAAA")
     await _seed_with_hole(db, "BBBB")
 
-    async def sync_side_effect(db_, asset, start, end):
+    async def sync_side_effect(db_, asset, start, last):
         if asset.symbol == "AAAA":
             raise ValueError("No data found for AAAA")
         return 1

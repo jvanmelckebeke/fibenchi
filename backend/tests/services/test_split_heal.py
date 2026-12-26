@@ -101,7 +101,7 @@ def _provider(frame: pd.DataFrame | Exception, persist=None):
     """
     calls: list[str] = []
 
-    async def _fetch(ref, period="3mo", interval="1d", start=None, end=None):
+    async def _fetch(ref, period="3mo", interval="1d", start=None, last=None):
         calls.append(str(ref))
         if isinstance(frame, Exception):
             raise frame
@@ -150,8 +150,8 @@ class TestRepair:
         await _asset(db, "MNST", [94.4, 91.43, 45.53])
         seen = {}
 
-        async def _fetch(ref, period="3mo", interval="1d", start=None, end=None):
-            seen.update(period=period, start=start, end=end)
+        async def _fetch(ref, period="3mo", interval="1d", start=None, last=None):
+            seen.update(period=period, start=start, last=last)
             return _frame({D[0]: 47.20, D[1]: 45.715, D[2]: 45.53})
 
         with (
@@ -163,7 +163,7 @@ class TestRepair:
             await heal_split_discontinuities(db)
 
         assert seen["start"] == D[0], "must reach the oldest bar we hold"
-        assert seen["end"] > date.today()
+        assert seen["last"] == date.today()
         assert seen["period"] != "max"
 
     async def test_a_step_that_survives_a_refetch_is_not_retried(self, db):

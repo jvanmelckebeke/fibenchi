@@ -25,14 +25,14 @@ class YahooPriceProvider(PriceProvider):
         period: str = "3mo",
         interval: str = "1d",
         start: date | None = None,
-        end: date | None = None,
+        last: date | None = None,
     ) -> pd.DataFrame:
         return await yahoo_client.history(
             symbol,
             period=period,
             interval=interval,
             start=start,
-            end=end,
+            last=last,
         )
 
     async def batch_fetch_history(

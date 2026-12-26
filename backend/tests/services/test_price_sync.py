@@ -104,7 +104,7 @@ async def test_sync_returns_upsert_count(db):
 
 
 async def test_sync_range_passes_dates(db):
-    """sync_asset_prices_range passes start/end to fetch_history."""
+    """sync_asset_prices_range passes start/last to fetch_history."""
     asset = Asset(symbol="RNG", name="Range", type=AssetType.STOCK, currency="USD")
     db.add(asset)
     await db.flush()
@@ -117,7 +117,7 @@ async def test_sync_range_passes_dates(db):
     ):
         count = await sync_asset_prices_range(db, AssetRef.of(asset), start, end)
 
-    mock_prov.fetch_history.assert_awaited_once_with("RNG", start=start, end=end)
+    mock_prov.fetch_history.assert_awaited_once_with("RNG", start=start, last=end)
     assert count == 5
 
 
@@ -163,7 +163,7 @@ async def test_sync_range_to_today_drops_unsettled_bar(db):
         patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
         patch("app.services.price_sync._upsert_prices", side_effect=_capture),
     ):
-        await sync_asset_prices_range(db, AssetRef.of(asset), date(2026, 1, 1), date.today() + timedelta(days=1))
+        await sync_asset_prices_range(db, AssetRef.of(asset), date(2026, 1, 1), date.today())
 
     assert captured["len"] == 2  # partial dropped
     mock_prov.batch_fetch_quotes.assert_awaited_once()
@@ -192,13 +192,13 @@ async def test_sync_range_to_today_without_quote_stores_settled_bars(db):
         patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
         patch("app.services.price_sync._upsert_prices", side_effect=_capture),
     ):
-        await sync_asset_prices_range(db, AssetRef.of(asset), date(2026, 1, 1), date.today() + timedelta(days=1))
+        await sync_asset_prices_range(db, AssetRef.of(asset), date(2026, 1, 1), date.today())
 
     assert captured["len"] == 3
 
 
-async def test_sync_range_ending_today_keeps_the_stored_bar_of_today(db):
-    """``end`` is exclusive, so such a fetch says nothing about today."""
+async def test_sync_range_ending_yesterday_keeps_the_stored_bar_of_today(db):
+    """Such a fetch says nothing about today."""
     asset = Asset(symbol="RNG", name="Range", type=AssetType.STOCK, currency="USD")
     db.add(asset)
     await db.flush()
@@ -213,7 +213,9 @@ async def test_sync_range_ending_today_keeps_the_stored_bar_of_today(db):
         patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
         patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=3),
     ):
-        await sync_asset_prices_range(db, AssetRef.of(asset), date.today() - timedelta(days=30), date.today())
+        await sync_asset_prices_range(
+            db, AssetRef.of(asset), date.today() - timedelta(days=30), date.today() - timedelta(days=1)
+        )
 
     latest = await PriceRepository(db).get_latest_closes([asset.id])
     assert latest[asset.id][0] == date.today()

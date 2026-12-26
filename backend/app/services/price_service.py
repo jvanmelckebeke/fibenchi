@@ -35,11 +35,6 @@ def _display_start(period: str) -> date:
     return date.today() - timedelta(days=days)
 
 
-def _end_including_today() -> date:
-    """Range end for a backfill up to now. The end of a range is exclusive."""
-    return date.today() + timedelta(days=1)
-
-
 def _backfill_already_attempted(asset_id: int, requested_start: date) -> bool:
     """Check if we already know that no data exists before the cached earliest date.
 
@@ -63,7 +58,7 @@ async def _fetch_ephemeral(symbol: str, period: str, warmup: bool = False) -> pd
     start_date = date.today() - timedelta(days=days)
     try:
         provider = get_price_provider()
-        df = await provider.fetch_history(symbol.upper(), start=start_date, end=date.today())
+        df = await provider.fetch_history(symbol.upper(), start=start_date, last=date.today())
     except (ValueError, KeyError):
         raise HTTPException(404, f"No price data available for {symbol}")
 
@@ -100,7 +95,7 @@ async def _ensure_prices(db: AsyncSession, asset: Asset, period: str) -> list[Pr
     elif prices[0].date > needed_start:
         if not _backfill_already_attempted(asset.id, needed_start):
             earliest_before = prices[0].date
-            await sync_asset_prices_range(db, AssetRef.of(asset), needed_start, _end_including_today())
+            await sync_asset_prices_range(db, AssetRef.of(asset), needed_start, date.today())
             prices = await price_repo.list_by_asset(asset.id)
             # If the earliest date didn't move, Yahoo has no data for the gap.
             # Cache this so future requests skip the fetch.
@@ -127,7 +122,7 @@ async def _ensure_warmup_prices(
     if prices and prices[0].date > warmup_start:
         if not _backfill_already_attempted(asset.id, warmup_start):
             earliest_before = prices[0].date
-            await sync_asset_prices_range(db, AssetRef.of(asset), warmup_start, _end_including_today())
+            await sync_asset_prices_range(db, AssetRef.of(asset), warmup_start, date.today())
             prices = await PriceRepository(db).list_by_asset(asset.id)
             if prices and prices[0].date >= earliest_before:
                 _earliest_date_cache.set_value(asset.id, prices[0].date)

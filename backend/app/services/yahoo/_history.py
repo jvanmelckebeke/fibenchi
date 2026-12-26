@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 
@@ -47,7 +47,7 @@ class _HistoryMixin(_YahooBase):
         period: str = "3mo",
         interval: str = "1d",
         start: date | None = None,
-        end: date | None = None,
+        last: date | None = None,
     ) -> pd.DataFrame:
         """Fetch OHLCV history for a single symbol.
 
@@ -56,6 +56,8 @@ class _HistoryMixin(_YahooBase):
         instrument kind calls for — so the frame is continuous in one unit
         end to end and carries no quirk a caller has to know about.
 
+        ``start`` and ``last`` are both included.
+
         Raises :class:`ValueError` when Yahoo returns no data or the
         breaker is open.
         """
@@ -63,7 +65,9 @@ class _HistoryMixin(_YahooBase):
         def _fetch() -> pd.DataFrame:
             ticker = self._ticker(symbol)
             try:
-                if start and end:
+                if start and last:
+                    # Yahoo leaves the end of a range out.
+                    end = last + timedelta(days=1)
                     df = ticker.history(start=str(start), end=str(end), interval=interval)
                 else:
                     normalized = PERIOD_MAP.get(period.lower(), period)

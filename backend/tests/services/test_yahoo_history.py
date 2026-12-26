@@ -72,9 +72,9 @@ class TestFetchHistory:
         mock_ticker_cls.return_value = ticker
 
         s, e = date(2025, 1, 1), date(2025, 3, 1)
-        await yahoo_client.history("AAPL", start=s, end=e)
+        await yahoo_client.history("AAPL", start=s, last=e)
 
-        ticker.history.assert_called_once_with(start="2025-01-01", end="2025-03-01", interval="1d")
+        ticker.history.assert_called_once_with(start="2025-01-01", end="2025-03-02", interval="1d")
 
     @patch("app.services.yahoo.client.Ticker")
     async def test_raises_on_empty_dataframe(self, mock_ticker_cls):
