@@ -204,6 +204,8 @@ async def test_ensure_prices_caches_earliest_after_noop_backfill(mock_sync_range
 
     # sync_asset_prices_range was called (first attempt)
     mock_sync_range.assert_awaited_once()
+    # the range end is exclusive, so reaching today takes the day after
+    assert mock_sync_range.await_args.args[3] == date.today() + timedelta(days=1)
     # earliest date is now cached
     cached = _earliest_date_cache.get_value(42)
     assert cached == earliest
@@ -259,3 +261,17 @@ async def test_ensure_prices_does_not_cache_when_backfill_succeeds(mock_sync_ran
     # Cache should NOT be populated — more data might exist even further back
     cached = _earliest_date_cache.get_value(42)
     assert cached is None
+
+
+@patch("app.services.price_service.PriceRepository")
+@patch("app.services.price_service.sync_asset_prices_range", new_callable=AsyncMock)
+async def test_warmup_backfill_reaches_today(mock_sync_range, MockPriceRepo):
+    asset = _make_asset(id=43)
+    prices = _make_price_history(asset_id=43, n_days=10)
+    MockPriceRepo.return_value.list_by_asset = AsyncMock(return_value=prices)
+
+    from app.services.price_service import _ensure_warmup_prices
+
+    await _ensure_warmup_prices(AsyncMock(), asset, prices, date.today())
+
+    assert mock_sync_range.await_args.args[3] == date.today() + timedelta(days=1)
