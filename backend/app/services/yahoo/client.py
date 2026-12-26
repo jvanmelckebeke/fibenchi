@@ -15,6 +15,7 @@ which is the single place ``Ticker`` is instantiated — tests patch
 across every operation in one shot.
 """
 
+import copy
 import logging
 import threading
 import time
@@ -99,15 +100,19 @@ class YahooClient(
         self._session_created_at: float = 0.0
 
     def _ticker(self, symbols: list[str] | str) -> Any:
-        """Return a ``Ticker`` for ``symbols``, reusing the underlying
-        session/crumb across calls.
+        """Return a ``Ticker`` of the caller's own for ``symbols``, sharing
+        one session and crumb across calls.
 
-        Yahoo's auth handshake (consent + crumb) costs 2-3 HTTP requests.
-        Holding one ``Ticker`` and mutating its ``symbols`` property lets
-        every subsequent ``_call`` skip that overhead. The session is
-        refreshed every :data:`SESSION_TTL` seconds (rotates the random
-        browser fingerprint and renews the crumb before Yahoo expires
-        it) and on demand via :meth:`_invalidate_session` (e.g. when a
+        Yahoo's auth handshake (consent + crumb) costs 2-3 HTTP requests, so
+        the session is kept and each call gets a shallow copy of the ``Ticker``
+        that holds it. Handing out one ``Ticker`` and setting its ``symbols``
+        is wrong: calls overlap in threads, and yahooquery reads the list again
+        while it builds URLs and parses replies. The session itself is safe to
+        share, as ``curl_cffi`` gives each thread its own curl handle.
+
+        The session is refreshed every :data:`SESSION_TTL` seconds (rotates
+        the random browser fingerprint and renews the crumb before Yahoo
+        expires it) and on demand via :meth:`_invalidate_session` (e.g. when a
         ``CrumbRejected`` indicates the crumb has gone stale).
         """
         with self._session_lock:
@@ -116,9 +121,9 @@ class YahooClient(
             if self._cached_ticker is None or expired:
                 self._cached_ticker = Ticker(symbols)
                 self._session_created_at = now
-            else:
-                self._cached_ticker.symbols = symbols
-            return self._cached_ticker
+            ticker = copy.copy(self._cached_ticker)
+        ticker.symbols = symbols
+        return ticker
 
     def _invalidate_session(self) -> None:
         """Drop the cached ``Ticker`` so the next ``_ticker()`` call
