@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.constants import PERIOD_DAYS, WARMUP_DAYS
 from app.domain import AssetRef
 from app.models import Asset, PriceHistory
-from app.repositories.price_repo import PriceRepository
+from app.repositories.price_repo import PriceRepository, price_revisions
 from app.schemas.price import AssetDetailResponse, IndicatorResponse, PriceResponse
 from app.services.compute.indicators import INDICATOR_REGISTRY, compute_indicators, safe_round
 from app.services.compute.utils import prices_to_df
@@ -18,7 +18,7 @@ from app.services.price_providers import get_price_provider
 from app.services.price_sync import sync_asset_prices, sync_asset_prices_range
 from app.utils import TTLCache
 
-# In-memory indicator cache: keyed by "SYMBOL:period:last_price_date"
+# In-memory indicator cache: keyed (symbol, period, last price date, price revision)
 _indicator_cache: TTLCache = TTLCache(default_ttl=300, max_size=200)
 
 # Cache of earliest known price dates per asset.  Keyed by asset_id, stores the
@@ -195,13 +195,16 @@ async def _compute_or_cached_indicators(
     start = _display_start(period)
 
     if asset:
+        loaded_at = price_revisions([asset.id])
         prices = await _ensure_prices(db, asset, period)
         if not prices:
             return [], None
         last_date = prices[-1].date
 
-        cache_key = f"{symbol}:{period}:{last_date}"
-        cached = _indicator_cache.get_value(cache_key)
+        # Looked up at the current revision, stored at the one from before the
+        # load: rows that a write overtook are never found again.
+        cache_key = (symbol, period, last_date, loaded_at)
+        cached = _indicator_cache.get_value((symbol, period, last_date, price_revisions([asset.id])))
         if cached is not None:
             return cached, None
 

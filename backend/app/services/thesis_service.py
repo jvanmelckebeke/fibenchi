@@ -14,16 +14,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.thesis import Thesis, ThesisStatus
 from app.repositories.asset_repo import AssetRepository
-from app.repositories.price_repo import PriceRepository
+from app.repositories.price_repo import PriceRepository, price_revisions
 from app.repositories.thesis_repo import ThesisRepository
 from app.services.compute.thesis import aggregate_return_pct, aggregate_return_series
 from app.services.entity_lookups import get_thesis
 from app.utils import TTLCache
 
 # Batch per-thesis performance curves (for the all-theses sparklines). Keyed by a
-# signature of every thesis (id, open date, member set) + latest price date, so it
-# auto-invalidates on price sync, membership changes, or an open-date edit.
-_thesis_perf_cache: TTLCache = TTLCache(default_ttl=600)
+# signature of every thesis (id, open date, member set), the latest price date and
+# the members' price revisions, so a price write, a membership change or an
+# open-date edit each move the key.
+_thesis_perf_cache: TTLCache = TTLCache(default_ttl=600, max_size=50)
 
 
 async def _compute_aggregate(db: AsyncSession, thesis: Thesis) -> float | None:
@@ -63,10 +64,12 @@ async def _batch_thesis_curves(db: AsyncSession, theses: list[Thesis]) -> dict[i
 
     all_ids = sorted({a.id for t in theses for a in t.assets})
     price_repo = PriceRepository(db)
+    revisions = price_revisions(all_ids)
     latest_date = await price_repo.get_latest_date(all_ids) if all_ids else None
     cache_key = (
         frozenset((t.id, t.opened_at.isoformat(), frozenset(a.id for a in t.assets)) for t in theses),
         latest_date,
+        revisions,
     )
     cached = _thesis_perf_cache.get_value(cache_key)
     if cached is not None:

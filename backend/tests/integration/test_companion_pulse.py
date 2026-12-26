@@ -11,7 +11,7 @@ from app.main import app
 from app.models import Asset, AssetType, PriceHistory
 from app.repositories.group_repo import GroupRepository
 from app.services import companion_pulse_service, move_scale_service
-from app.services.companion_pulse_service import CLOSES_WINDOW_DAYS, invalidate_pulse_cache
+from app.services.companion_pulse_service import CLOSES_WINDOW_DAYS
 from app.services.compute.group import compute_ref_indicators, indicator_history_start
 from app.services.compute.move_scale import MOVE_WINDOWS, move_scale
 from app.services.price_sync import _upsert_prices
@@ -223,25 +223,6 @@ async def test_cache_hit_until_a_price_write(client, db):
         assert compute.call_count == 1
         assert first == second
 
-        assert invalidate_pulse_cache(["AAPL"]) == 1
-        await client.get("/api/companion/pulse")
-        assert compute.call_count == 2
-
-
-async def test_price_upsert_invalidates_the_pulse(client, db):
-    from app.services.price_sync import _upsert_prices
-
-    asset = await _seed(db, "AAPL", _walk(60), _weekdays(60))
-    await client.get("/api/companion/pulse")
-    assert len(companion_pulse_service._pulse_cache._data) == 1
-
-    df = pd.DataFrame(
-        {"open": [1.0], "high": [1.0], "low": [1.0], "close": [1.0], "volume": [1]},
-        index=pd.Index([date.today() - timedelta(days=400)], name="date"),
-    )
-    await _upsert_prices(db, AssetRef("AAPL", asset.id), df)
-    assert len(companion_pulse_service._pulse_cache._data) == 0
-
 
 async def test_warm_up_runs_at_startup_and_after_the_refresh():
     from app.background_tasks import jobs
@@ -392,21 +373,18 @@ async def test_move_scales_follow_a_price_write(client, db):
     before = (await client.get("/api/move-scales")).json()["MSFT"]["1wk"]
 
     # A corrected interior close does not move the latest bar date, so only the
-    # write's invalidation can refresh the cached scale.
+    # write's revision can refresh the cached scale.
     frame = pd.DataFrame(
         {"open": [500.0], "high": [500.0], "low": [500.0], "close": [500.0], "volume": [1]},
         index=[dates[-20]],
     )
-    with patch(
-        "app.services.price_sync.PriceRepository.upsert_prices",
-        new=AsyncMock(return_value=1),
-    ):
-        await db.execute(
-            PriceHistory.__table__.update()
-            .where(PriceHistory.asset_id == asset.id, PriceHistory.date == dates[-20])
-            .values(close=500.0)
-        )
-        await db.commit()
+    await db.execute(
+        PriceHistory.__table__.update()
+        .where(PriceHistory.asset_id == asset.id, PriceHistory.date == dates[-20])
+        .values(close=500.0)
+    )
+    # The upsert statement is PostgreSQL-only; the rest of the write runs for real.
+    with patch.object(db, "execute", AsyncMock()):
         await _upsert_prices(db, AssetRef("MSFT", asset.id), frame)
 
     after = (await client.get("/api/move-scales")).json()["MSFT"]["1wk"]

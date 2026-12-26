@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import date
 
 import pandas as pd
@@ -66,9 +66,27 @@ def _chunked(rows: list[dict], size: int) -> Iterator[list[dict]]:
         yield rows[start : start + size]
 
 
+# How many committed writes each asset's bars have had. Put it in the key of a
+# cache that must show a corrected or deleted bar, since such a change doesn't
+# move the latest date. A reader takes it before it loads prices and a writer
+# bumps it after its commit: an overlapping read can then only file old prices
+# under the old revision. In memory, so one backend process.
+_revisions: dict[int, int] = {}
+
+
+def price_revisions(asset_ids: Iterable[int]) -> frozenset[tuple[int, int]]:
+    """``(asset_id, revision)`` pairs for a cache key."""
+    return frozenset((i, _revisions.get(i, 0)) for i in asset_ids)
+
+
 class PriceRepository:
     def __init__(self, db: AsyncSession):
         self.db = db
+
+    async def _commit_write(self, asset_id: int, rows: int) -> None:
+        await self.db.commit()
+        if rows:
+            _revisions[asset_id] = _revisions.get(asset_id, 0) + 1
 
     async def list_by_asset(self, asset_id: int) -> list[PriceHistory]:
         result = await self.db.execute(
@@ -180,8 +198,9 @@ class PriceRepository:
                 PriceHistory.date > last_date,
             )
         )
-        await self.db.commit()
-        return result.rowcount or 0
+        removed = result.rowcount or 0
+        await self._commit_write(asset_id, removed)
+        return removed
 
     async def find_price_steps(
         self,
@@ -259,8 +278,9 @@ class PriceRepository:
                 PriceHistory.date.in_(dates),
             )
         )
-        await self.db.commit()
-        return result.rowcount or 0
+        removed = result.rowcount or 0
+        await self._commit_write(asset_id, removed)
+        return removed
 
     @staticmethod
     def build_price_rows(ref: AssetRef, df: pd.DataFrame) -> list[dict]:
@@ -372,5 +392,5 @@ class PriceRepository:
                 set_={col: getattr(stmt.excluded, col) for col in updated},
             )
             await self.db.execute(stmt)
-        await self.db.commit()
+        await self._commit_write(ref.id, len(rows))
         return len(rows)

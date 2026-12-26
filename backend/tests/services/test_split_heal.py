@@ -11,7 +11,7 @@ from app.background_tasks import split_heal
 from app.background_tasks.split_heal import heal_split_discontinuities
 from app.domain import AssetRef
 from app.models import Asset, AssetType, PriceHistory
-from app.repositories.price_repo import PriceRepository
+from app.repositories.price_repo import PriceRepository, price_revisions
 
 pytestmark = pytest.mark.asyncio(loop_scope="function")
 
@@ -226,6 +226,15 @@ class TestUnrebasableBars:
         stored = {p.date for p in await PriceRepository(db).list_by_asset(asset.id)}
         assert D[2] not in stored, "a bar that cannot be rebased must go, not lie"
         assert await PriceRepository(db).find_price_steps(1.4, asset_ids=[asset.id]) == []
+
+    async def test_removing_the_orphan_moves_the_price_revision(self, db):
+        asset = await _asset(db, "MNST", [94.4, 90.36, 91.43, 45.53, 46.0])
+        before = price_revisions([asset.id])
+
+        with _provider(_frame({D[0]: 47.20, D[1]: 45.18, D[3]: 45.53, D[4]: 46.0})):
+            await heal_split_discontinuities(db)
+
+        assert price_revisions([asset.id]) != before
 
     async def test_nothing_is_deleted_when_the_provider_prices_both_sides(self, db):
         asset = await _asset(db, "PL", [3.99, 5.96, 6.0])

@@ -1,6 +1,5 @@
 """Batch indicator computation and sparkline data for group asset pages."""
 
-from collections.abc import Iterable
 from datetime import date, timedelta
 
 import pandas as pd
@@ -11,37 +10,15 @@ from app.domain import AssetRef
 from app.models import PriceHistory
 from app.repositories.asset_repo import AssetRepository
 from app.repositories.group_repo import GroupRepository
-from app.repositories.price_repo import PriceRepository
+from app.repositories.price_repo import PriceRepository, price_revisions
 from app.schemas.price import IndicatorSnapshotBase
 from app.services.compute.indicators import build_indicator_snapshot, compute_indicators
 from app.services.compute.utils import prices_to_df
 from app.services.fundamentals_cache import merge_fundamentals_from_cache
 from app.utils import TTLCache
 
-# In-memory cache for batch indicator snapshots.
-# Key: (frozenset of symbols, latest_price_date).
-#
-# The date in that key only advances when a *newer bar* appears. Every repair
-# mechanism in the system fixes a value or backfills an *interior* session —
-# a corrected close, a hole filled at 08-12 while 08-13 already exists — and
-# none of those move the set-wide max. The key is therefore incapable, in
-# principle, of representing the change a heal makes, and the broken snapshot
-# would serve out the rest of its TTL. Writers call
-# `invalidate_indicator_cache` instead of waiting.
-_indicator_cache: TTLCache = TTLCache(default_ttl=600)
-
-
-def invalidate_indicator_cache(symbols: Iterable[str]) -> int:
-    """Drop cached snapshots covering any of ``symbols``. Returns entries removed.
-
-    Entries are keyed by the *set* of symbols they were computed for, so one
-    repaired symbol invalidates every group snapshot containing it — which is
-    the point: those snapshots embed the stale value.
-    """
-    wanted = {str(s) for s in symbols}
-    if not wanted:
-        return 0
-    return _indicator_cache.invalidate(lambda key: bool(key[0] & wanted))
+# Batch indicator snapshots, keyed (symbols, latest price date, price revisions).
+_indicator_cache: TTLCache = TTLCache(default_ttl=600, max_size=100)
 
 
 async def _get_default_group_refs(db: AsyncSession) -> list[AssetRef]:
@@ -162,8 +139,9 @@ async def _compute_snapshots_for_refs(
         return {}
 
     # Build cache key: symbols + latest price date (scope-independent by design)
+    revisions = price_revisions(by_id)
     latest_date = await PriceRepository(db).get_latest_date(list(by_id))
-    cache_key = (frozenset(ref.symbol for ref in by_id.values()), latest_date)
+    cache_key = (frozenset(ref.symbol for ref in by_id.values()), latest_date, revisions)
 
     cached = _indicator_cache.get_value(cache_key)
     if cached is not None:
