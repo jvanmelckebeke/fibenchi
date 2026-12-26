@@ -135,7 +135,7 @@ async def heal_unreconciled_prices(db: AsyncSession) -> dict[str, int]:
             price,
             previous_close,
         )
-        anchor: Anchor = (price, previous_close, q.market_state, session_date)
+        anchor = Anchor(price, previous_close, q.market_state, session_date)
         stale.append((sym, anchor))
 
     if not stale:
