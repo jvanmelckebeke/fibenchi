@@ -66,11 +66,11 @@ def _chunked(rows: list[dict], size: int) -> Iterator[list[dict]]:
         yield rows[start : start + size]
 
 
-# How many committed writes each asset's bars have had. Every cache built on
-# stored prices carries this in its key, so a corrected or deleted bar moves the
-# key although the latest date stays. A reader takes it before it loads prices
-# and a writer bumps it after its commit: an overlapping read can then only file
-# old prices under the old revision. In memory, so one backend process.
+# How many committed writes each asset's bars have had. Put it in the key of a
+# cache that must show a corrected or deleted bar, since such a change doesn't
+# move the latest date. A reader takes it before it loads prices and a writer
+# bumps it after its commit: an overlapping read can then only file old prices
+# under the old revision. In memory, so one backend process.
 _revisions: dict[int, int] = {}
 
 

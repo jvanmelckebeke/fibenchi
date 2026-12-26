@@ -91,7 +91,7 @@ There is one deployed instance and it runs `dev`. Nothing redeploys on a merge t
 - `services/price_service.py` — Orchestrates price fetching with `_ensure_warmup_prices` for indicator warmup.
 - `services/compute/` — Computational logic, separated from I/O:
   - `indicators.py` — `INDICATOR_REGISTRY` dict mapping indicator IDs to `IndicatorDef` (func, params, output_fields, warmup_periods, snapshot_derived). Computes RSI, SMA, EMA, Bollinger Bands, MACD, ATR, ADX.
-  - `group.py` — Batch indicator snapshots with in-memory `TTLCache` (600s). `compute_and_cache_indicators()` caches by `(symbols, latest_date, group_id)`.
+  - `group.py` — Batch indicator snapshots with in-memory `TTLCache` (600s). `compute_and_cache_indicators()` caches by `(symbols, latest_date, price revisions)`.
   - `pseudo_etf.py` — Equal-weight performance with quarterly rebalancing. Two modes: `_calc_static` (all constituents from day 1) and `_calc_dynamic` (assets join when price ≥ threshold, prevents penny-stock distortion).
   - `portfolio.py` — Portfolio index using dynamic entry with `min_entry_price=10.0`.
   - `utils.py` — Shared `prices_to_df()` converting ORM objects to indexed DataFrame.
