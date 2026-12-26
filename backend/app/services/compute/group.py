@@ -30,9 +30,13 @@ from app.utils import TTLCache
 # `invalidate_indicator_cache` instead of waiting.
 _indicator_cache: TTLCache = TTLCache(default_ttl=600)
 
+# The detail page's rows, keyed (symbol, period, last price date). Held here so
+# one invalidation covers both indicator caches.
+detail_indicator_cache: TTLCache = TTLCache(default_ttl=300, max_size=200)
+
 
 def invalidate_indicator_cache(symbols: Iterable[str]) -> int:
-    """Drop cached snapshots covering any of ``symbols``. Returns entries removed.
+    """Drop cached indicators covering any of ``symbols``. Returns entries removed.
 
     Entries are keyed by the *set* of symbols they were computed for, so one
     repaired symbol invalidates every group snapshot containing it — which is
@@ -41,7 +45,8 @@ def invalidate_indicator_cache(symbols: Iterable[str]) -> int:
     wanted = {str(s) for s in symbols}
     if not wanted:
         return 0
-    return _indicator_cache.invalidate(lambda key: bool(key[0] & wanted))
+    detail = detail_indicator_cache.invalidate(lambda key: key[0] in wanted)
+    return detail + _indicator_cache.invalidate(lambda key: bool(key[0] & wanted))
 
 
 async def _get_default_group_refs(db: AsyncSession) -> list[AssetRef]:

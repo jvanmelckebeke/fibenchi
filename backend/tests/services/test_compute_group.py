@@ -11,6 +11,7 @@ from app.services.compute.group import (
     _indicator_cache,
     compute_and_cache_indicators,
     compute_indicators_for_symbols,
+    detail_indicator_cache,
     get_batch_sparklines,
     invalidate_indicator_cache,
 )
@@ -311,6 +312,7 @@ def test_invalidate_drops_every_entry_containing_the_symbol():
     """Entries are keyed by the *set* of symbols they cover, so one repaired
     symbol must invalidate every group snapshot embedding its stale value."""
     _indicator_cache.clear()
+    detail_indicator_cache.clear()
     _indicator_cache.set_value((frozenset({"AAPL", "MSFT"}), date(2026, 8, 13)), {"a": 1})
     _indicator_cache.set_value((frozenset({"AAPL"}), date(2026, 8, 13)), {"b": 2})
     _indicator_cache.set_value((frozenset({"IBM"}), date(2026, 8, 13)), {"c": 3})

@@ -11,15 +11,13 @@ from app.domain import AssetRef
 from app.models import Asset, PriceHistory
 from app.repositories.price_repo import PriceRepository
 from app.schemas.price import AssetDetailResponse, IndicatorResponse, PriceResponse
+from app.services.compute.group import detail_indicator_cache
 from app.services.compute.indicators import INDICATOR_REGISTRY, compute_indicators, safe_round
 from app.services.compute.utils import prices_to_df
 from app.services.fundamentals_cache import merge_fundamentals_into_rows
 from app.services.price_providers import get_price_provider
 from app.services.price_sync import sync_asset_prices, sync_asset_prices_range
 from app.utils import TTLCache
-
-# In-memory indicator cache: keyed by "SYMBOL:period:last_price_date"
-_indicator_cache: TTLCache = TTLCache(default_ttl=300, max_size=200)
 
 # Cache of earliest known price dates per asset.  Keyed by asset_id, stores the
 # earliest date available after a backfill attempt was made.  When a requested
@@ -200,8 +198,8 @@ async def _compute_or_cached_indicators(
             return [], None
         last_date = prices[-1].date
 
-        cache_key = f"{symbol}:{period}:{last_date}"
-        cached = _indicator_cache.get_value(cache_key)
+        cache_key = (asset.symbol, period, last_date)
+        cached = detail_indicator_cache.get_value(cache_key)
         if cached is not None:
             return cached, None
 
@@ -219,7 +217,7 @@ async def _compute_or_cached_indicators(
     merge_fundamentals_into_rows(symbol, rows)
 
     if cache_key:
-        _indicator_cache.set_value(cache_key, rows)
+        detail_indicator_cache.set_value(cache_key, rows)
 
     return rows, df
 

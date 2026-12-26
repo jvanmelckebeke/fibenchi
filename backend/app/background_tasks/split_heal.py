@@ -39,7 +39,12 @@ from app.domain import AssetRef
 from app.repositories.asset_repo import AssetRepository
 from app.repositories.price_repo import PriceRepository
 from app.services.price_providers import get_price_provider
-from app.services.price_sync import _NO_ANCHOR, _drop_and_persist, _quote_anchors
+from app.services.price_sync import (
+    _NO_ANCHOR,
+    _drop_and_persist,
+    _quote_anchors,
+    delete_stored_bars,
+)
 from app.services.yahoo.normalize import SPLIT_STEP_FACTOR
 from app.services.yahoo.normalize.splits import SPLIT_COLUMN
 
@@ -142,7 +147,7 @@ async def _drop_unrebasable_bars(
     if not trailing:
         return 0
 
-    removed = await PriceRepository(db).delete_prices_on(ref.id, trailing)
+    removed = await delete_stored_bars(db, ref, trailing)
     if removed:
         logger.info(
             "%s: removed %d bar(s) the provider no longer prices (%s) — they were "

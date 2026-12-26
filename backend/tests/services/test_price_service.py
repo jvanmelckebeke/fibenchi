@@ -10,6 +10,7 @@ from app.domain import AssetRef
 from app.models import Asset, AssetType, PriceHistory
 from app.repositories.price_repo import PriceRepository
 from app.schemas.quote import Quote
+from app.services.compute.group import detail_indicator_cache
 from app.services.price_service import (
     _backfill_already_attempted,
     _display_start,
@@ -21,6 +22,7 @@ from app.services.price_service import (
     get_prices,
     refresh_prices,
 )
+from app.services.price_sync import _upsert_prices
 from tests.helpers import make_model_asset as _make_asset
 
 pytestmark = pytest.mark.asyncio(loop_scope="function")
@@ -123,7 +125,7 @@ async def test_get_prices_filters_by_period():
     assert all(p.date >= cutoff for p in result)
 
 
-@patch("app.services.price_service._indicator_cache")
+@patch("app.services.price_service.detail_indicator_cache")
 @patch("app.services.price_service.PriceRepository")
 async def test_get_indicators_uses_cache(MockPriceRepo, mock_cache):
     """Cached indicators are returned without recomputation."""
@@ -308,3 +310,28 @@ async def test_untracked_chart_asks_up_to_today():
 
     assert provider.last == date.today()
     assert df.index[-1] == date.today()
+
+
+@patch("app.services.price_service.merge_fundamentals_into_rows")
+async def test_a_corrected_bar_reaches_the_detail_indicators(_fundamentals, db):
+    """A correction leaves the newest date, and so the cache key, unchanged."""
+    asset = Asset(symbol="AAPL", name="Apple", type=AssetType.STOCK, currency="USD")
+    db.add(asset)
+    await db.flush()
+    bars = _make_price_history(asset_id=asset.id, n_days=900)
+    db.add_all(bars)
+    await db.commit()
+    detail_indicator_cache.clear()
+    before = await get_indicators(db, asset, "AAPL", "3mo")
+
+    async def _write(repo, ref, df):
+        bars[-1].close = float(df["close"].iloc[0])
+        await repo.db.commit()
+        return len(df)
+
+    corrected = pd.DataFrame({"close": [bars[-1].close * 2]}, index=[bars[-1].date])
+    with patch.object(PriceRepository, "upsert_prices", _write):
+        await _upsert_prices(db, AssetRef.of(asset), corrected)
+    after = await get_indicators(db, asset, "AAPL", "3mo")
+
+    assert after[-1].close == pytest.approx(before[-1].close * 2)
