@@ -4,3 +4,4 @@ pytest-asyncio==0.25.3
 httpx==0.28.1
 aiosqlite==0.21.0
 ruff==0.15.21
+pip-audit==2.10.1

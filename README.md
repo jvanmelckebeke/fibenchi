@@ -19,7 +19,7 @@ A self-hosted investment research dashboard for tracking stocks, ETFs, and custo
 - **Tags** — Colored labels for categorizing assets within groups
 - **Global search** — Cmd+K search across tracked assets and Yahoo Finance symbol lookup
 - **Collapsible sidebar** — Navigation with group quick-access and inline group creation
-- **Mobile companion app** — A separate native React Native / Expo app reads `GET /api/companion/config` to learn what to track (groups, tickers, tags) and fetches live market data on-device — Fibenchi acts purely as the config plane
+- **Mobile companion app** — A separate native React Native / Expo app gets what to track, the venue calendar, the portfolio index and recent closes from `/api/companion/*`, and fetches live market data on-device
 - **Settings** — Configurable chart type, default period, indicator visibility, compact mode, decimal places, theme (dark/light/system)
 - **Dark mode** — Toggle between light, dark, and system themes
 
@@ -96,7 +96,7 @@ docker compose restart backend    # Restart after backend changes
 docker compose exec backend pytest
 
 # Single test
-docker compose exec backend pytest tests/test_assets.py -k test_name
+docker compose exec backend pytest tests/integration/test_assets.py -k test_name
 
 # Frontend lint + type check
 docker compose exec frontend pnpm run lint
@@ -114,7 +114,7 @@ fibenchi/
 │       ├── routers/           # FastAPI route handlers
 │       ├── services/
 │       │   ├── compute/       # Indicator math, group batching, portfolio/pseudo-ETF perf
-│       │   ├── yahoo.py       # Yahoo Finance integration
+│       │   ├── yahoo/         # Yahoo Finance integration
 │       │   ├── price_sync.py  # Price upsert logic
 │       │   └── price_service.py  # Price fetch orchestration
 │       └── main.py            # App entrypoint, scheduler, SPA serving

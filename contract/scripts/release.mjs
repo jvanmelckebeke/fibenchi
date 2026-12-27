@@ -5,7 +5,7 @@
 //
 // <hash> is a digest of what the tarball would contain, so a push that leaves the
 // contract untouched maps to a version that already exists and publishes nothing.
-// The deployed instance runs the dev image, so the app pins the dev prerelease that
+// The deployed instance runs the dev branch, so the app pins the dev prerelease that
 // matches it; `latest` follows main for anyone starting from a clean clone.
 
 import { execFileSync } from 'node:child_process';

@@ -85,7 +85,6 @@ jobs:
           fi
 
       - run: pytest
-      - run: uv pip install --system pip-audit
       - run: pip-audit -r requirements.txt
 
   test-frontend:
