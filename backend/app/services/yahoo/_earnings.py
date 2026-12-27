@@ -6,7 +6,7 @@ import logging
 
 from app.services.yahoo._base import _YahooBase
 from app.services.yahoo._parsers import last_reported_date, parse_earnings_date
-from app.services.yahoo.rate_limit import check_crumb
+from app.services.yahoo.rate_limit import check_crumb, dropped_connection
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +23,9 @@ class _EarningsMixin(_YahooBase):
             try:
                 ticker = self._ticker(symbol)
                 cal = ticker.calendar_events
-            except Exception:
+            except Exception as exc:
+                if dropped_connection(exc):
+                    raise  # ``_call`` retries it
                 logger.exception("Failed to fetch calendar_events for %s", symbol)
                 return None
 
@@ -62,4 +64,10 @@ class _EarningsMixin(_YahooBase):
                 "last_reported_date": last_reported,
             }
 
-        return await asyncio.to_thread(self._call, _fetch, lambda: None)
+        try:
+            return await asyncio.to_thread(self._call, _fetch, lambda: None)
+        except Exception as exc:
+            if not dropped_connection(exc):
+                raise
+            logger.exception("Failed to fetch calendar_events for %s", symbol)
+            return None

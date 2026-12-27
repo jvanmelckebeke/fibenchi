@@ -23,6 +23,9 @@ import logging
 import threading
 import time
 
+from curl_cffi import CurlECode
+from curl_cffi.requests.exceptions import RequestException
+
 logger = logging.getLogger(__name__)
 
 # Minimum spacing between Yahoo batch calls (seconds).
@@ -31,6 +34,25 @@ MIN_INTERVAL = 1.0
 # Backoff schedule when "Invalid Crumb" is detected. After the last entry
 # the value is held until a successful call resets the counter.
 BACKOFF_SCHEDULE = (60.0, 300.0, 900.0)  # 1m, 5m, 15m
+
+# curl errors that mean the connection broke under a request. Told apart by
+# code: curl_cffi files the HTTP/2 ones under ``HTTPError``. A refused
+# connection, a timeout or a TLS failure is not a drop.
+DROPPED_CONNECTION_CODES = frozenset(
+    {
+        CurlECode.HTTP2,
+        CurlECode.HTTP2_STREAM,
+        CurlECode.PARTIAL_FILE,
+        CurlECode.GOT_NOTHING,
+        CurlECode.SEND_ERROR,
+        CurlECode.RECV_ERROR,
+    }
+)
+
+
+def dropped_connection(exc: BaseException) -> bool:
+    """Return True if ``exc`` says the connection broke, so a new one may work."""
+    return isinstance(exc, RequestException) and exc.code in DROPPED_CONNECTION_CODES
 
 
 class YahooThrottle:

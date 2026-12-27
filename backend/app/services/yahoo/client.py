@@ -35,6 +35,7 @@ from app.services.yahoo._validation import _ValidationMixin
 from app.services.yahoo.rate_limit import (
     CrumbRejected,
     YahooThrottle,
+    dropped_connection,
 )
 from app.services.yahoo.rate_limit import (
     yahoo_throttle as _shared_throttle,
@@ -146,30 +147,40 @@ class YahooClient(
         - On :class:`CrumbRejected`, retries up to ``retries`` more times
           (each preceded by a fresh throttle wait) before tripping the
           breaker and returning ``fallback()``.
+        - On a dropped connection, retries once on a new session, then lets
+          the error propagate.
         - Any other exception propagates so transient errors aren't masked.
         """
         if self._throttle.is_blocked():
             return fallback()
 
-        for attempt in range(retries + 1):
+        rejections = 0
+        reconnected = False
+        while True:
             self._throttle.wait()
             try:
                 result = fetch()
             except CrumbRejected:
                 self._invalidate_session()
-                if attempt < retries:
+                if rejections < retries:
+                    rejections += 1
                     logger.warning(
                         "Yahoo crumb rejected — retry %d/%d with fresh session",
-                        attempt + 1,
+                        rejections,
                         retries,
                     )
                     continue
                 self._throttle.record_invalid_crumb()
                 return fallback()
+            except Exception as exc:
+                if reconnected or not dropped_connection(exc):
+                    raise
+                reconnected = True
+                self._invalidate_session()
+                logger.warning("Yahoo connection dropped, retrying with fresh session: %s", exc)
+                continue
             self._throttle.record_success()
             return result
-
-        return fallback()  # unreachable; quiets the type checker
 
 
 # Process-wide singleton — every consumer imports this.
