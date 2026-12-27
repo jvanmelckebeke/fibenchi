@@ -1,0 +1,6 @@
+name: jvanmelckebeke-fibenchi
+runtime:
+  name: nodejs
+  options:
+    typescript: true
+description: fibenchi and its Postgres on wstation.

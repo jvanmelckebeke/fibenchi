@@ -293,6 +293,21 @@ export interface SparklinePoint {
   close: number
 }
 
+/** A symbol's own distribution of absolute moves over one board window:
+ * |return| in percent at p = 0, 5, ..., 100. */
+export interface MoveScale {
+  quantiles: number[]
+  samples: number
+  lookbackDays: number
+}
+
+/** Null where the stored history is too short to say what is unusual. */
+export interface MoveScales {
+  "1wk": MoveScale | null
+  "2wk": MoveScale | null
+  "1mo": MoveScale | null
+}
+
 export interface IndicatorSummary {
   close: number | null
   /** Exchange-local date of the last bar behind this snapshot. Pair with a
@@ -311,6 +326,8 @@ export interface CalendarPhase {
   phase: "premarket" | "open" | "aftermarket" | "closed"
   /** UTC instant of the next phase transition; null when unanswerable (e.g. 24/7 venues). */
   next_change_at: string | null
+  /** UTC instant the most recent regular session closed; null when unanswerable. */
+  last_close_at: string | null
   /** Grouped symbols trading on this calendar — the symbol→venue mapping, served backend-side. */
   symbols: string[]
 }
@@ -372,7 +389,7 @@ export interface Quote {
 }
 
 export interface IntradayPoint {
-  time: number       // Unix timestamp
+  time: number // Unix timestamp
   price: number
   volume: number
   session: "pre" | "regular" | "post"

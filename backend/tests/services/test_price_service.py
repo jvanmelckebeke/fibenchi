@@ -7,11 +7,15 @@ import pandas as pd
 import pytest
 
 from app.domain import AssetRef
-from app.models import PriceHistory
+from app.models import Asset, AssetType, PriceHistory
+from app.repositories.price_repo import PriceRepository
+from app.schemas.quote import Quote
 from app.services.price_service import (
     _backfill_already_attempted,
     _display_start,
     _earliest_date_cache,
+    _ensure_prices,
+    _ensure_warmup_prices,
     _fetch_ephemeral,
     get_indicators,
     get_prices,
@@ -30,21 +34,25 @@ def _make_price_history(asset_id: int = 1, n_days: int = 100, base_price: float 
         if d.weekday() >= 5:
             continue
         price = base_price + i * 0.1
-        prices.append(PriceHistory(
-            id=i + 1, asset_id=asset_id, date=d,
-            open=round(price - 0.5, 4), high=round(price + 1.0, 4),
-            low=round(price - 1.0, 4), close=round(price, 4),
-            volume=1_000_000,
-        ))
+        prices.append(
+            PriceHistory(
+                id=i + 1,
+                asset_id=asset_id,
+                date=d,
+                open=round(price - 0.5, 4),
+                high=round(price + 1.0, 4),
+                low=round(price - 1.0, 4),
+                close=round(price, 4),
+                volume=1_000_000,
+            )
+        )
     return prices
 
 
 def _mock_provider(**overrides):
     """Create a mock PriceProvider with async method stubs."""
     provider = MagicMock()
-    provider.fetch_history = AsyncMock(
-        return_value=overrides.get("fetch_history", pd.DataFrame())
-    )
+    provider.fetch_history = AsyncMock(return_value=overrides.get("fetch_history", pd.DataFrame()))
     return provider
 
 
@@ -65,6 +73,7 @@ async def test_fetch_ephemeral_raises_404_on_empty():
     mock_prov = _mock_provider(fetch_history=empty_df)
     with patch("app.services.price_service.get_price_provider", return_value=mock_prov):
         from fastapi import HTTPException
+
         with pytest.raises(HTTPException) as exc_info:
             await _fetch_ephemeral("XXXX", "3mo")
         assert exc_info.value.status_code == 404
@@ -75,6 +84,7 @@ async def test_fetch_ephemeral_raises_404_on_error():
     mock_prov.fetch_history = AsyncMock(side_effect=ValueError("No data"))
     with patch("app.services.price_service.get_price_provider", return_value=mock_prov):
         from fastapi import HTTPException
+
         with pytest.raises(HTTPException) as exc_info:
             await _fetch_ephemeral("XXXX", "3mo")
         assert exc_info.value.status_code == 404
@@ -93,6 +103,7 @@ async def test_ensure_prices_syncs_when_empty(mock_sync, MockPriceRepo):
     mock_sync.return_value = len(prices)
 
     from app.services.price_service import _ensure_prices
+
     result = await _ensure_prices(db, asset, "3mo")
 
     mock_sync.assert_awaited_once()
@@ -192,6 +203,7 @@ async def test_ensure_prices_caches_earliest_after_noop_backfill(mock_sync_range
     mock_sync_range.return_value = 0  # sync returned nothing new
 
     from app.services.price_service import _ensure_prices
+
     await _ensure_prices(db, asset, "5y")  # 5y goes back ~1825 days
 
     # sync_asset_prices_range was called (first attempt)
@@ -216,6 +228,7 @@ async def test_ensure_prices_skips_fetch_on_second_request(mock_sync_range, Mock
     mock_sync_range.return_value = 0
 
     from app.services.price_service import _ensure_prices
+
     await _ensure_prices(db, asset, "5y")
     assert mock_sync_range.await_count == 1
 
@@ -242,6 +255,7 @@ async def test_ensure_prices_does_not_cache_when_backfill_succeeds(mock_sync_ran
     mock_sync_range.return_value = 200
 
     from app.services.price_service import _ensure_prices
+
     await _ensure_prices(db, asset, "5y")
 
     # Sync was called
@@ -249,3 +263,50 @@ async def test_ensure_prices_does_not_cache_when_backfill_succeeds(mock_sync_ran
     # Cache should NOT be populated — more data might exist even further back
     cached = _earliest_date_cache.get_value(42)
     assert cached is None
+
+
+class _RangeProvider:
+    """One bar per day of the range asked for, both ends included."""
+
+    async def fetch_history(self, symbol, period="3mo", interval="1d", start=None, last=None):
+        self.last = last
+        days = [start + timedelta(days=i) for i in range((last - start).days + 1)]
+        bar = {"open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1}
+        return pd.DataFrame([bar] * len(days), index=days)
+
+    async def batch_fetch_quotes(self, symbols):
+        return [Quote(symbol=s, price=1.0, previous_close=1.0, market_state="CLOSED") for s in symbols]
+
+
+@pytest.mark.parametrize("backfill", ["period", "warmup"])
+async def test_backfill_keeps_the_stored_bar_of_today(db, backfill):
+    asset = Asset(symbol="RNG", name="Range", type=AssetType.STOCK, currency="USD")
+    db.add(asset)
+    await db.flush()
+    db.add(PriceHistory(asset_id=asset.id, date=date.today(), open=1, high=1, low=1, close=1, volume=1))
+    await db.commit()
+    repo = PriceRepository(db)
+    prices = await repo.list_by_asset(asset.id)
+    _earliest_date_cache.clear()
+    provider = _RangeProvider()
+
+    with (
+        patch("app.services.price_sync.get_price_provider", return_value=provider),
+        patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=1),
+    ):
+        if backfill == "period":
+            await _ensure_prices(db, asset, "1y")
+        else:
+            await _ensure_warmup_prices(db, asset, prices, date.today())
+
+    assert provider.last == date.today()
+    assert [p.date for p in await repo.list_by_asset(asset.id)] == [date.today()]
+
+
+async def test_untracked_chart_asks_up_to_today():
+    provider = _RangeProvider()
+    with patch("app.services.price_service.get_price_provider", return_value=provider):
+        df = await _fetch_ephemeral("RNG", "1mo")
+
+    assert provider.last == date.today()
+    assert df.index[-1] == date.today()

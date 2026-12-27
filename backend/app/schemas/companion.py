@@ -19,6 +19,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
+from app.constants import PeriodType
 from app.models.asset import AssetType
 
 #: Current contract version. Bump on any breaking shape change; the app gates on it.
@@ -48,14 +49,29 @@ class ConfigGroup(_CamelModel):
     symbols: list[str] = Field(default_factory=list, description="Ticker symbols in this group, in order")
 
 
+class ConfigThesis(_CamelModel):
+    """A thesis as ordered symbol references."""
+
+    name: str = Field(description="Thesis name")
+    color: str | None = Field(default=None, description="Hex colour for the thesis badge")
+    symbols: list[str] = Field(default_factory=list, description="Ticker symbols in this thesis, sorted")
+
+
 class CompanionConfig(_CamelModel):
     """The full config bundle the companion app pulls and caches."""
 
-    version: Literal[1] = Field(description="Contract version the app gates on (always sent; required so the app's gate can't be bypassed by an absent field)")
+    version: Literal[1] = Field(
+        description="Contract version the app gates on (always sent; required so the app's gate can't be bypassed by an absent field)"
+    )
     generated_at: datetime.datetime = Field(description="When this bundle was produced (UTC)")
     groups: list[ConfigGroup] = Field(default_factory=list, description="User groups, ordered")
     tickers: dict[str, ConfigTicker] = Field(default_factory=dict, description="symbol -> metadata")
     tags: dict[str, str] = Field(default_factory=dict, description="tag name -> hex colour")
+    theses: list[ConfigThesis] = Field(
+        default_factory=list,
+        description="Theses in the web board's order (by name). Optional, since servers that predate "
+        "it omit it. Every symbol here also has an entry in tickers, including ones in no group",
+    )
 
 
 #: Current calendar-contract version. Deliberately independent of
@@ -118,4 +134,111 @@ class CompanionCalendar(_CamelModel):
         "Always the full tracked book, even when the venues map is filtered, since this is the only "
         "place the mapping is published. A name here may be absent from venues (filtered out, or its "
         "calendar failed to build) — fall back to the calendar-less approximation for those symbols"
+    )
+
+
+#: Portfolio-index contract version, independent of the other bundles.
+PORTFOLIO_INDEX_VERSION = 1
+
+
+class CompanionPortfolioIndex(_CamelModel):
+    """The equal-weight composite index of every grouped asset, as /api/portfolio/index computes it."""
+
+    version: Literal[1] = Field(description="Portfolio-index contract version the app gates on")
+    generated_at: datetime.datetime = Field(description="When this bundle was produced (UTC)")
+    period: PeriodType = Field(description="Lookback period the series covers")
+    dates: list[datetime.date] = Field(description="Session dates, ascending")
+    values: list[float] = Field(description="Index value per date, starting at 1000")
+    current: float | None = Field(description="Last index value, null when the index is empty")
+    change: float | None = Field(description="current minus the first value, null when the index is empty")
+    change_pct: float | None = Field(description="change as a percent of the first value, null when the index is empty")
+
+
+#: Pulse contract version, independent of the other bundles.
+PULSE_VERSION = 1
+
+
+class PulseClose(_CamelModel):
+    """One stored daily close."""
+
+    date: datetime.date = Field(description="Session date")
+    close: float = Field(description="Close in the major currency unit the config's ticker currency names")
+
+
+class PulsePoint(_CamelModel):
+    """One stored bar with its σ-Move readings, as the web's indicator series has them."""
+
+    date: datetime.date = Field(description="Session date")
+    close: float = Field(description="Close in the major currency unit the config's ticker currency names")
+    vnr: float | None = Field(description="σ-Move of this bar's return (indicator key vnr), null when not scored")
+    vnr_sigma: float | None = Field(
+        description="vnr_sigma at this bar: the volatility forecast for the next session, null before warmup"
+    )
+    gap_sessions: int | None = Field(
+        description="vnr_gap_sessions at this bar: sessions spanned when the previous stored bar is more than "
+        "one session back, else null"
+    )
+    returns: int = Field(
+        description="Usable returns observed through this bar (gap-spanning ones excluded), the count the "
+        "vnr warmup gate compares against"
+    )
+
+
+class MoveScale(_CamelModel):
+    """A symbol's own distribution of absolute moves over one board window.
+
+    The client places the live window move on it: the percentile is the
+    position of |move| on the piecewise-linear curve through
+    (quantiles[i], i * 5%), clamped to [0, 1], taking the upper index where
+    adjacent quantiles are equal.
+    """
+
+    quantiles: list[float] = Field(
+        min_length=21,
+        max_length=21,
+        description="Absolute window returns in percent at p = 0, 5, ..., 100, ascending. Each sample is the "
+        "change from the last close on or before the date one window earlier, measured on every stored "
+        "session in the lookback",
+    )
+    samples: int = Field(description="Window returns the quantiles were taken over")
+    lookback_days: int = Field(description="Calendar days from the earliest sampled session to the latest bar")
+
+
+class MoveScales(_CamelModel):
+    """The move scale for each board window, null where the stored history is too short.
+
+    The full lookback is 364 days for 1wk and 2wk and 730 for 1mo. A shorter
+    history still gets a scale when its samples span at least 182 days (1wk,
+    2wk) or 364 days (1mo).
+    """
+
+    one_week: MoveScale | None = Field(alias="1wk", description="7 calendar days")
+    two_weeks: MoveScale | None = Field(alias="2wk", description="14 calendar days")
+    one_month: MoveScale | None = Field(alias="1mo", description="30 calendar days")
+
+
+class PulseSymbol(_CamelModel):
+    """Recent closes and the latest σ-Move readings for one symbol."""
+
+    closes: list[PulseClose] = Field(
+        description="Every stored close from 40 calendar days before the latest bar through it, ascending"
+    )
+    tail: list[PulsePoint] = Field(description="The last two stored bars (one if only one exists), ascending")
+    move_scale: MoveScales | None = Field(
+        default=None,
+        description="How unusual a window move is for this symbol, from its own stored history. Absent from "
+        "servers older than contract 1.4.0",
+    )
+
+
+class CompanionPulse(_CamelModel):
+    """Precomputed recent closes and σ-Move state for every tracked symbol."""
+
+    version: Literal[1] = Field(description="Pulse contract version the app gates on")
+    generated_at: datetime.datetime = Field(description="When this bundle was produced (UTC)")
+    symbols: dict[str, PulseSymbol] = Field(
+        description="symbol -> pulse, for every tracked symbol with stored bars (the config's tickers set)"
+    )
+    missing: list[str] = Field(
+        description="Tracked symbols with no stored bars in the indicator history window (about 18 months), sorted"
     )

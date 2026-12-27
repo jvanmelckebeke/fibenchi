@@ -19,7 +19,7 @@ A self-hosted investment research dashboard for tracking stocks, ETFs, and custo
 - **Tags** — Colored labels for categorizing assets within groups
 - **Global search** — Cmd+K search across tracked assets and Yahoo Finance symbol lookup
 - **Collapsible sidebar** — Navigation with group quick-access and inline group creation
-- **Mobile companion app** — A separate native React Native / Expo app reads `GET /api/companion/config` to learn what to track (groups, tickers, tags) and fetches live market data on-device — Fibenchi acts purely as the config plane
+- **Mobile companion app** — A separate native React Native / Expo app gets what to track, the venue calendar, the portfolio index and recent closes from `/api/companion/*`, and fetches live market data on-device
 - **Settings** — Configurable chart type, default period, indicator visibility, compact mode, decimal places, theme (dark/light/system)
 - **Dark mode** — Toggle between light, dark, and system themes
 
@@ -32,7 +32,7 @@ A self-hosted investment research dashboard for tracking stocks, ETFs, and custo
 | Mobile   | React Native + Expo (separate `fibenchi-app` repo) |
 | Charts   | lightweight-charts v5 |
 | Data     | Yahoo Finance via yahooquery |
-| Infra    | Docker Compose, GitHub Actions CI/CD, GHCR |
+| Infra    | Docker Compose, Gitea and GitHub Actions, Pulumi |
 
 ## Quick Start
 
@@ -58,12 +58,15 @@ The app will be available at:
 A multi-stage Dockerfile builds the React SPA and bundles it into the Python image, which serves both the API and frontend:
 
 ```bash
+# Sets POSTGRES_PASSWORD, which this compose file requires. Change it from the default.
+cp .env.example .env
+
 docker compose -f docker-compose.prod.yaml up -d
 ```
 
-This exposes the app on port `18000`. Pre-built images are published to GHCR on every merge to `main`.
+This exposes the app on port `18000`.
 
-> **Security note:** The API has no built-in authentication. Deploy behind a reverse proxy (Traefik, nginx, Caddy) or VPN when exposing to a network. Change the default database credentials in production by setting `DATABASE_URL` in your `.env`.
+> **Security note:** The API has no built-in authentication. Deploy behind a reverse proxy (Traefik, nginx, Caddy) or VPN when exposing to a network. Change the default database password in production by setting `POSTGRES_PASSWORD` in your `.env` before the first start.
 
 ## Configuration
 
@@ -71,7 +74,9 @@ Environment variables (see `.env.example`):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `DATABASE_URL` | `postgresql+asyncpg://fibenchi:fibenchi@db:5432/fibenchi` | PostgreSQL connection string |
+| `POSTGRES_USER` | `fibenchi` | Database user. Only `docker-compose.prod.yaml` reads it |
+| `POSTGRES_PASSWORD` | none (`.env.example` sets `fibenchi`) | Database password, required in production. Only `docker-compose.prod.yaml` reads it |
+| `POSTGRES_DB` | `fibenchi` | Database name. Only `docker-compose.prod.yaml` reads it |
 | `REFRESH_CRON` | `0 23 * * *` | Cron schedule for daily price sync |
 
 ## Development
@@ -91,7 +96,7 @@ docker compose restart backend    # Restart after backend changes
 docker compose exec backend pytest
 
 # Single test
-docker compose exec backend pytest tests/test_assets.py -k test_name
+docker compose exec backend pytest tests/integration/test_assets.py -k test_name
 
 # Frontend lint + type check
 docker compose exec frontend pnpm run lint
@@ -109,7 +114,7 @@ fibenchi/
 │       ├── routers/           # FastAPI route handlers
 │       ├── services/
 │       │   ├── compute/       # Indicator math, group batching, portfolio/pseudo-ETF perf
-│       │   ├── yahoo.py       # Yahoo Finance integration
+│       │   ├── yahoo/         # Yahoo Finance integration
 │       │   ├── price_sync.py  # Price upsert logic
 │       │   └── price_service.py  # Price fetch orchestration
 │       └── main.py            # App entrypoint, scheduler, SPA serving
@@ -125,5 +130,7 @@ fibenchi/
 ├── docker-compose.yaml        # Dev environment
 ├── docker-compose.prod.yaml
 ├── Dockerfile                 # Multi-stage production build
-└── .github/workflows/         # CI: test + build + push to GHCR
+├── .orch/iac/                 # Pulumi program that deploys the live instance
+├── .gitea/workflows/          # CI on pull requests, and the deploy on a merge to dev
+└── .github/workflows/         # CI on the GitHub mirror, and the npm publish of contract/
 ```

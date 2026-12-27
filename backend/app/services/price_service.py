@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.constants import PERIOD_DAYS, WARMUP_DAYS
 from app.domain import AssetRef
 from app.models import Asset, PriceHistory
-from app.repositories.price_repo import PriceRepository
+from app.repositories.price_repo import PriceRepository, price_revisions
 from app.schemas.price import AssetDetailResponse, IndicatorResponse, PriceResponse
 from app.services.compute.indicators import INDICATOR_REGISTRY, compute_indicators, safe_round
 from app.services.compute.utils import prices_to_df
@@ -18,7 +18,7 @@ from app.services.price_providers import get_price_provider
 from app.services.price_sync import sync_asset_prices, sync_asset_prices_range
 from app.utils import TTLCache
 
-# In-memory indicator cache: keyed by "SYMBOL:period:last_price_date"
+# In-memory indicator cache: keyed (symbol, period, last price date, price revision)
 _indicator_cache: TTLCache = TTLCache(default_ttl=300, max_size=200)
 
 # Cache of earliest known price dates per asset.  Keyed by asset_id, stores the
@@ -58,7 +58,7 @@ async def _fetch_ephemeral(symbol: str, period: str, warmup: bool = False) -> pd
     start_date = date.today() - timedelta(days=days)
     try:
         provider = get_price_provider()
-        df = await provider.fetch_history(symbol.upper(), start=start_date, end=date.today())
+        df = await provider.fetch_history(symbol.upper(), start=start_date, last=date.today())
     except (ValueError, KeyError):
         raise HTTPException(404, f"No price data available for {symbol}")
 
@@ -106,7 +106,10 @@ async def _ensure_prices(db: AsyncSession, asset: Asset, period: str) -> list[Pr
 
 
 async def _ensure_warmup_prices(
-    db: AsyncSession, asset: Asset, prices: list[PriceHistory], start: date,
+    db: AsyncSession,
+    asset: Asset,
+    prices: list[PriceHistory],
+    start: date,
 ) -> list[PriceHistory]:
     """Backfill warmup-period prices if the stored history doesn't reach far enough back.
 
@@ -133,14 +136,16 @@ def _df_to_price_rows(df: pd.DataFrame, start: date) -> list[PriceResponse]:
     for dt, row in df.iterrows():
         if dt < start or row[ohlc_cols].isna().any():
             continue
-        rows.append(PriceResponse(
-            date=dt,
-            open=round(float(row["open"]), 4),
-            high=round(float(row["high"]), 4),
-            low=round(float(row["low"]), 4),
-            close=round(float(row["close"]), 4),
-            volume=int(row["volume"]),
-        ))
+        rows.append(
+            PriceResponse(
+                date=dt,
+                open=round(float(row["open"]), 4),
+                high=round(float(row["high"]), 4),
+                low=round(float(row["low"]), 4),
+                close=round(float(row["close"]), 4),
+                volume=int(row["volume"]),
+            )
+        )
     return rows
 
 
@@ -154,11 +159,13 @@ def _df_to_indicator_rows(indicators: pd.DataFrame, start: date) -> list[Indicat
             for col in defn.output_fields:
                 decimals = defn.field_decimals.get(col, defn.decimals)
                 values[col] = safe_round(row[col], decimals)
-        rows.append(IndicatorResponse(
-            date=dt,
-            close=round(row["close"], 4),
-            values=values,
-        ))
+        rows.append(
+            IndicatorResponse(
+                date=dt,
+                close=round(row["close"], 4),
+                values=values,
+            )
+        )
     return rows
 
 
@@ -173,7 +180,10 @@ async def get_prices(db: AsyncSession, asset: Asset | None, symbol: str, period:
 
 
 async def _compute_or_cached_indicators(
-    db: AsyncSession, asset: Asset | None, symbol: str, period: str,
+    db: AsyncSession,
+    asset: Asset | None,
+    symbol: str,
+    period: str,
 ) -> tuple[list[IndicatorResponse], pd.DataFrame | None]:
     """Shared indicator computation with caching.
 
@@ -185,13 +195,16 @@ async def _compute_or_cached_indicators(
     start = _display_start(period)
 
     if asset:
+        loaded_at = price_revisions([asset.id])
         prices = await _ensure_prices(db, asset, period)
         if not prices:
             return [], None
         last_date = prices[-1].date
 
-        cache_key = f"{symbol}:{period}:{last_date}"
-        cached = _indicator_cache.get_value(cache_key)
+        # Looked up at the current revision, stored at the one from before the
+        # load: rows that a write overtook are never found again.
+        cache_key = (symbol, period, last_date, loaded_at)
+        cached = _indicator_cache.get_value((symbol, period, last_date, price_revisions([asset.id])))
         if cached is not None:
             return cached, None
 

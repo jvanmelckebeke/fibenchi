@@ -23,18 +23,18 @@ class PriceProvider(ABC):
         period: str = "3mo",
         interval: str = "1d",
         start: date | None = None,
-        end: date | None = None,
+        last: date | None = None,
     ) -> pd.DataFrame:
         """Fetch OHLCV history for a single symbol.
+
+        ``start`` and ``last`` are the first and last day wanted, both included.
 
         Returns DataFrame with index=date, columns=[open, high, low, close, volume].
         Raises ValueError if no data is available.
         """
 
     @abstractmethod
-    async def batch_fetch_history(
-        self, symbols: list[str], period: str = "1y"
-    ) -> dict[str, pd.DataFrame]:
+    async def batch_fetch_history(self, symbols: list[str], period: str = "1y") -> dict[str, pd.DataFrame]:
         """Fetch OHLCV history for multiple symbols in one call.
 
         Returns {symbol: DataFrame} for symbols that have data.

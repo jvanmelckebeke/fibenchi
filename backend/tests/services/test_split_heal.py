@@ -11,7 +11,7 @@ from app.background_tasks import split_heal
 from app.background_tasks.split_heal import heal_split_discontinuities
 from app.domain import AssetRef
 from app.models import Asset, AssetType, PriceHistory
-from app.repositories.price_repo import PriceRepository
+from app.repositories.price_repo import PriceRepository, price_revisions
 
 pytestmark = pytest.mark.asyncio(loop_scope="function")
 
@@ -23,10 +23,17 @@ async def _asset(db, symbol: str, closes: list[float]) -> Asset:
     await db.flush()
     start = date(2026, 1, 5)
     for i, c in enumerate(closes):
-        db.add(PriceHistory(
-            asset_id=asset.id, date=start + timedelta(days=i),
-            open=c, high=c * 1.01, low=c * 0.99, close=c, volume=1_000_000,
-        ))
+        db.add(
+            PriceHistory(
+                asset_id=asset.id,
+                date=start + timedelta(days=i),
+                open=c,
+                high=c * 1.01,
+                low=c * 0.99,
+                close=c,
+                volume=1_000_000,
+            )
+        )
     await db.commit()
     return asset
 
@@ -79,8 +86,7 @@ class TestDetection:
 def _frame(closes: dict, splits: dict | None = None) -> pd.DataFrame:
     """A provider frame: {date: close}, already normalized by the fetch path."""
     vals = list(closes.values())
-    data = {"open": vals, "high": vals, "low": vals, "close": vals,
-            "volume": [1_000_000] * len(vals)}
+    data = {"open": vals, "high": vals, "low": vals, "close": vals, "volume": [1_000_000] * len(vals)}
     if splits is not None:
         data["splits"] = [splits.get(d, 0.0) for d in closes]
     return pd.DataFrame(data, index=pd.Index(list(closes), name="date"))
@@ -95,7 +101,7 @@ def _provider(frame: pd.DataFrame | Exception, persist=None):
     """
     calls: list[str] = []
 
-    async def _fetch(ref, period="3mo", interval="1d", start=None, end=None):
+    async def _fetch(ref, period="3mo", interval="1d", start=None, last=None):
         calls.append(str(ref))
         if isinstance(frame, Exception):
             raise frame
@@ -144,8 +150,8 @@ class TestRepair:
         await _asset(db, "MNST", [94.4, 91.43, 45.53])
         seen = {}
 
-        async def _fetch(ref, period="3mo", interval="1d", start=None, end=None):
-            seen.update(period=period, start=start, end=end)
+        async def _fetch(ref, period="3mo", interval="1d", start=None, last=None):
+            seen.update(period=period, start=start, last=last)
             return _frame({D[0]: 47.20, D[1]: 45.715, D[2]: 45.53})
 
         with (
@@ -157,7 +163,7 @@ class TestRepair:
             await heal_split_discontinuities(db)
 
         assert seen["start"] == D[0], "must reach the oldest bar we hold"
-        assert seen["end"] > date.today()
+        assert seen["last"] == date.today()
         assert seen["period"] != "max"
 
     async def test_a_step_that_survives_a_refetch_is_not_retried(self, db):
@@ -221,6 +227,15 @@ class TestUnrebasableBars:
         assert D[2] not in stored, "a bar that cannot be rebased must go, not lie"
         assert await PriceRepository(db).find_price_steps(1.4, asset_ids=[asset.id]) == []
 
+    async def test_removing_the_orphan_moves_the_price_revision(self, db):
+        asset = await _asset(db, "MNST", [94.4, 90.36, 91.43, 45.53, 46.0])
+        before = price_revisions([asset.id])
+
+        with _provider(_frame({D[0]: 47.20, D[1]: 45.18, D[3]: 45.53, D[4]: 46.0})):
+            await heal_split_discontinuities(db)
+
+        assert price_revisions([asset.id]) != before
+
     async def test_nothing_is_deleted_when_the_provider_prices_both_sides(self, db):
         asset = await _asset(db, "PL", [3.99, 5.96, 6.0])
         with _provider(_frame({D[0]: 3.99, D[1]: 5.96, D[2]: 6.0})):
@@ -238,7 +253,8 @@ class TestStepsInsideASplitWindow:
     async def test_the_step_is_retried_rather_than_written_off(self, db):
         await _asset(db, "MNST", [94.4, 91.43, 45.53])
         still_stepped = _frame(
-            {D[0]: 94.4, D[1]: 91.43, D[2]: 45.53}, splits={D[2]: 2.0},
+            {D[0]: 94.4, D[1]: 91.43, D[2]: 45.53},
+            splits={D[2]: 2.0},
         )
 
         with _provider(still_stepped) as calls:
@@ -251,7 +267,8 @@ class TestStepsInsideASplitWindow:
     async def test_it_is_written_off_once_the_retries_run_out(self, db):
         await _asset(db, "MNST", [94.4, 91.43, 45.53])
         still_stepped = _frame(
-            {D[0]: 94.4, D[1]: 91.43, D[2]: 45.53}, splits={D[2]: 2.0},
+            {D[0]: 94.4, D[1]: 91.43, D[2]: 45.53},
+            splits={D[2]: 2.0},
         )
 
         with _provider(still_stepped) as calls:
@@ -277,10 +294,12 @@ class TestStepsInsideASplitWindow:
     async def test_a_resolved_step_forgets_its_attempts(self, db):
         await _asset(db, "MNST", [94.4, 91.43, 45.53, 46.0])
         stepped = _frame(
-            {D[0]: 94.4, D[1]: 91.43, D[2]: 45.53, D[3]: 46.0}, splits={D[2]: 2.0},
+            {D[0]: 94.4, D[1]: 91.43, D[2]: 45.53, D[3]: 46.0},
+            splits={D[2]: 2.0},
         )
         rebased = _frame(
-            {D[0]: 47.20, D[1]: 45.715, D[2]: 45.53, D[3]: 46.0}, splits={D[2]: 2.0},
+            {D[0]: 47.20, D[1]: 45.715, D[2]: 45.53, D[3]: 46.0},
+            splits={D[2]: 2.0},
         )
 
         with _provider(stepped):

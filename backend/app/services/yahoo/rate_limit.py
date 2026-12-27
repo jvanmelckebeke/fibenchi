@@ -17,11 +17,16 @@ Building blocks:
 - :func:`crumb_rejected` — predicate on a Yahoo response dict
 - :func:`check_crumb` — raises :class:`CrumbRejected` when the predicate fires
 - :class:`CrumbRejected` — signal used inside fetch closures
+- :func:`dropped_connection` — predicate on an exception, true when curl says
+  the connection broke
 """
 
 import logging
 import threading
 import time
+
+from curl_cffi import CurlECode
+from curl_cffi.requests.exceptions import RequestException
 
 logger = logging.getLogger(__name__)
 
@@ -32,12 +37,30 @@ MIN_INTERVAL = 1.0
 # the value is held until a successful call resets the counter.
 BACKOFF_SCHEDULE = (60.0, 300.0, 900.0)  # 1m, 5m, 15m
 
+# curl errors that mean the connection broke under a request. Told apart by
+# code: curl_cffi files the HTTP/2 ones under ``HTTPError``. A refused
+# connection, a timeout or a TLS failure is not a drop.
+DROPPED_CONNECTION_CODES = frozenset(
+    {
+        CurlECode.HTTP2,
+        CurlECode.HTTP2_STREAM,
+        CurlECode.PARTIAL_FILE,
+        CurlECode.GOT_NOTHING,
+        CurlECode.SEND_ERROR,
+        CurlECode.RECV_ERROR,
+    }
+)
+
+
+def dropped_connection(exc: BaseException) -> bool:
+    """Return True if ``exc`` says the connection broke, so a new one may work."""
+    return isinstance(exc, RequestException) and exc.code in DROPPED_CONNECTION_CODES
+
 
 class YahooThrottle:
     """Process-wide throttle + circuit breaker. Thread-safe."""
 
-    def __init__(self, min_interval: float = MIN_INTERVAL,
-                 backoff_schedule: tuple[float, ...] = BACKOFF_SCHEDULE):
+    def __init__(self, min_interval: float = MIN_INTERVAL, backoff_schedule: tuple[float, ...] = BACKOFF_SCHEDULE):
         self._lock = threading.Lock()
         self._last_call_at = 0.0
         self._blocked_until = 0.0
@@ -92,7 +115,8 @@ class YahooThrottle:
             self._blocked_until = time.monotonic() + backoff
             logger.warning(
                 "Yahoo Invalid Crumb — pausing all Yahoo calls for %.0fs (failure #%d)",
-                backoff, self._consecutive_failures,
+                backoff,
+                self._consecutive_failures,
             )
 
     def reset(self) -> None:
@@ -118,10 +142,7 @@ def crumb_rejected(price_data: dict | None, threshold: float = 0.5) -> bool:
     """
     if not price_data:
         return False
-    invalid = sum(
-        1 for v in price_data.values()
-        if isinstance(v, str) and "Invalid Crumb" in v
-    )
+    invalid = sum(1 for v in price_data.values() if isinstance(v, str) and "Invalid Crumb" in v)
     return invalid / len(price_data) > threshold
 
 

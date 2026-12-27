@@ -2,6 +2,7 @@
 
 import logging
 from datetime import date
+from typing import NamedTuple
 
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,7 +11,6 @@ from app.domain import AssetRef
 from app.domain.market_state import is_session_forming
 from app.repositories.asset_repo import AssetRepository
 from app.repositories.price_repo import PriceRepository
-from app.services.compute.group import invalidate_indicator_cache
 from app.services.price_providers import PriceProvider, get_price_provider
 
 logger = logging.getLogger(__name__)
@@ -84,7 +84,7 @@ def drop_unsettled_last_bar(
     last_close = float(df.iloc[-1]["close"])
     prev_bar_close = float(df.iloc[-2]["close"])
     last_bar_dt = df.index[-1]
-    last_bar_date = last_bar_dt.date() if hasattr(last_bar_dt, "date") else last_bar_dt
+    last_bar_date = _index_date(last_bar_dt)
 
     # The bar's own date, where we have it, settles which session it is —
     # direct evidence, so it is consulted before the close heuristic rather
@@ -100,15 +100,19 @@ def drop_unsettled_last_bar(
         if is_session_forming(market_state):
             logger.debug(
                 "%s: dropping trailing %s bar (dated the live session, market open)",
-                symbol or "?", last_bar_dt,
+                symbol or "?",
+                last_bar_dt,
             )
             return df.iloc[:-1]
         if _reconciles(last_close, price):
             return df  # closed and settled to the live close
         logger.info(
-            "%s: dropping trailing %s bar (dated the live session; market %s; "
-            "close=%s hasn't settled to quote %s)",
-            symbol or "?", last_bar_dt, market_state, last_close, price,
+            "%s: dropping trailing %s bar (dated the live session; market %s; close=%s hasn't settled to quote %s)",
+            symbol or "?",
+            last_bar_dt,
+            market_state,
+            last_close,
+            price,
         )
         return df.iloc[:-1]
 
@@ -122,7 +126,10 @@ def drop_unsettled_last_bar(
     if is_session_forming(market_state):
         logger.debug(
             "%s: dropping trailing %s bar (session open; close=%s, live=%s)",
-            symbol or "?", df.index[-1], last_close, price,
+            symbol or "?",
+            df.index[-1],
+            last_close,
+            price,
         )
         return df.iloc[:-1]
 
@@ -136,7 +143,11 @@ def drop_unsettled_last_bar(
     # bar reconciles with nothing and σ-Move blanks until a sync stores it.
     logger.info(
         "%s: dropping trailing %s bar (market %s; close=%s hasn't settled to quote %s)",
-        symbol or "?", df.index[-1], market_state, last_close, price,
+        symbol or "?",
+        df.index[-1],
+        market_state,
+        last_close,
+        price,
     )
     return df.iloc[:-1]
 
@@ -144,8 +155,21 @@ def drop_unsettled_last_bar(
 # A per-symbol reconciliation anchor: (price, previous_close, market_state,
 # session_date). ``session_date`` is the exchange-local date of the live
 # session, used to keep a completed bar Yahoo's feed hasn't superseded yet.
-Anchor = tuple[float | None, float | None, str | None, date | None]
-_NO_ANCHOR: Anchor = (None, None, None, None)
+class Anchor(NamedTuple):
+    """What the live quote says about a symbol's current session."""
+
+    price: float | None
+    previous_close: float | None
+    market_state: str | None
+    session_date: date | None
+
+
+_NO_ANCHOR = Anchor(None, None, None, None)
+
+
+def _index_date(label) -> date:
+    """The calendar date of a frame index label, which may be a timestamp."""
+    return label.date() if hasattr(label, "date") else label
 
 
 def _as_date(value: str | None) -> date | None:
@@ -159,7 +183,8 @@ def _as_date(value: str | None) -> date | None:
 
 
 async def _quote_anchors(
-    provider: PriceProvider, symbols: list[str],
+    provider: PriceProvider,
+    symbols: list[str],
 ) -> dict[str, Anchor]:
     """Fetch ``{symbol: (price, previous_close, market_state, session_date)}``.
 
@@ -177,10 +202,7 @@ async def _quote_anchors(
             exc_info=True,
         )
         return {}
-    return {
-        q.symbol: (q.price, q.previous_close, q.market_state, _as_date(q.session_date))
-        for q in quotes
-    }
+    return {q.symbol: Anchor(q.price, q.previous_close, q.market_state, _as_date(q.session_date)) for q in quotes}
 
 
 def _drop_unanchored_trailing_bar(df: pd.DataFrame, ref: AssetRef) -> pd.DataFrame:
@@ -198,14 +220,15 @@ def _drop_unanchored_trailing_bar(df: pd.DataFrame, ref: AssetRef) -> pd.DataFra
     if df.empty:
         return df
     last_dt = df.index[-1]
-    last_date = last_dt.date() if hasattr(last_dt, "date") else last_dt
+    last_date = _index_date(last_dt)
     venue = getattr(ref, "venue", None)
     today = (venue.local_date() if venue is not None else None) or date.today()
     if last_date < today:
         return df
     logger.info(
         "%s: withholding trailing %s bar (no quote anchor; may be a live partial)",
-        ref, df.index[-1],
+        ref,
+        df.index[-1],
     )
     return df.iloc[:-1]
 
@@ -227,7 +250,7 @@ def _frame_reaches_present(df: pd.DataFrame, ref: AssetRef) -> bool:
     if df.empty:
         return False
     last_dt = df.index[-1]
-    last_date = last_dt.date() if hasattr(last_dt, "date") else last_dt
+    last_date = _index_date(last_dt)
     if not isinstance(last_date, date):
         return False
     venue = getattr(ref, "venue", None)
@@ -236,7 +259,10 @@ def _frame_reaches_present(df: pd.DataFrame, ref: AssetRef) -> bool:
 
 
 async def _drop_and_persist(
-    db: AsyncSession, ref: AssetRef, df: pd.DataFrame, anchor: Anchor,
+    db: AsyncSession,
+    ref: AssetRef,
+    df: pd.DataFrame,
+    anchor: Anchor,
 ) -> int:
     """Drop the trailing unsettled bar (if any), upsert the rest, and purge any
     stale copy left behind. Returns the number of rows upserted.
@@ -269,27 +295,35 @@ async def _drop_and_persist(
         # quote, a stored later row can't be proven stale.
         return await _upsert_prices(db, ref, _drop_unanchored_trailing_bar(df, ref))
     kept = drop_unsettled_last_bar(
-        df, price, previous_close, market_state, symbol=ref, session_date=session_date,
+        df,
+        price,
+        previous_close,
+        market_state,
+        symbol=ref,
+        session_date=session_date,
     )
     count = await _upsert_prices(db, ref, kept)
     dropped = len(kept) < len(df)
     if not kept.empty and (dropped or _frame_reaches_present(df, ref)):
         last_kept = kept.index[-1]
-        last_kept = last_kept.date() if hasattr(last_kept, "date") else last_kept
+        last_kept = _index_date(last_kept)
         removed = await PriceRepository(db).delete_prices_after(ref.id, last_kept)
-        if removed:
-            invalidate_indicator_cache([ref])
         if removed and not dropped:
             logger.info(
                 "%s: purged %d orphaned row(s) after %s — the provider no longer "
                 "reports them and this frame is current",
-                ref, removed, last_kept,
+                ref,
+                removed,
+                last_kept,
             )
     return count
 
 
 async def _persist_symbol(
-    db: AsyncSession, ref: AssetRef, df: pd.DataFrame, anchor: Anchor,
+    db: AsyncSession,
+    ref: AssetRef,
+    df: pd.DataFrame,
+    anchor: Anchor,
 ) -> int | None:
     """Persist one symbol's frame, isolating its failure from the rest of the run.
 
@@ -311,7 +345,10 @@ async def _persist_symbol(
 
 
 async def sync_asset_prices(
-    db: AsyncSession, ref: AssetRef, period: str = "3mo", anchor: Anchor | None = None,
+    db: AsyncSession,
+    ref: AssetRef,
+    period: str = "3mo",
+    anchor: Anchor | None = None,
 ) -> int:
     """Fetch and upsert price data for a single asset. Returns number of rows upserted.
 
@@ -326,25 +363,24 @@ async def sync_asset_prices(
     return await _drop_and_persist(db, ref, df, anchor)
 
 
-async def sync_asset_prices_range(
-    db: AsyncSession, ref: AssetRef, start: date, end: date
-) -> int:
+async def sync_asset_prices_range(db: AsyncSession, ref: AssetRef, start: date, last: date) -> int:
     """Fetch and upsert price data for a date range. Returns number of rows upserted.
 
-    ``end`` is exclusive (Yahoo range semantics): a bar dated ``end`` itself
-    is not fetched — callers that need it must pass the day after.
+    ``start`` and ``last`` are both included.
+
+    A range that stops short of today is upserted as is: its bars are settled,
+    and it says nothing about later rows, so it must never purge them.
 
     A range that reaches today can include the current session's still-forming
     bar, exactly like a period fetch — this path used to upsert it raw, so any
     display/warmup backfill during market hours stored a live partial that
     drifted from the quote and blanked σ-Move for the rest of the session.
     Routing through the same anchor + drop + purge as ``sync_asset_prices``
-    closes that hole. Purely historical ranges (interior hole heals, bounded
-    backfills) skip the quote round-trip: every bar in them is settled.
+    closes that hole.
     """
     provider = get_price_provider()
-    df = await provider.fetch_history(ref, start=start, end=end)
-    if end < date.today():
+    df = await provider.fetch_history(ref, start=start, last=last)
+    if last < date.today():
         return await _upsert_prices(db, ref, df)
     anchor = (await _quote_anchors(provider, [ref])).get(ref, _NO_ANCHOR)
     return await _drop_and_persist(db, ref, df, anchor)
@@ -384,7 +420,9 @@ async def sync_all_prices(db: AsyncSession, period: str = "1y") -> dict[str, int
     elif missing:
         logger.warning(
             "Batch history missing %d/%d symbols; retrying individually: %s",
-            len(missing), len(symbols), ", ".join(sorted(missing)),
+            len(missing),
+            len(symbols),
+            ", ".join(sorted(missing)),
         )
         for sym in missing:
             try:
@@ -403,13 +441,5 @@ async def sync_all_prices(db: AsyncSession, period: str = "1y") -> dict[str, int
 
 
 async def _upsert_prices(db: AsyncSession, ref: AssetRef, df: pd.DataFrame) -> int:
-    """Upsert price rows from a DataFrame. Returns row count.
-
-    Every write path funnels through here, so this is where the batch
-    indicator cache learns that a symbol's series changed — its key can't
-    notice a corrected value or a backfilled interior session on its own.
-    """
-    count = await PriceRepository(db).upsert_prices(ref, df)
-    if count:
-        invalidate_indicator_cache([ref])
-    return count
+    """Upsert price rows from a DataFrame. Returns row count."""
+    return await PriceRepository(db).upsert_prices(ref, df)

@@ -15,6 +15,7 @@ which is the single place ``Ticker`` is instantiated — tests patch
 across every operation in one shot.
 """
 
+import copy
 import logging
 import threading
 import time
@@ -34,6 +35,7 @@ from app.services.yahoo._validation import _ValidationMixin
 from app.services.yahoo.rate_limit import (
     CrumbRejected,
     YahooThrottle,
+    dropped_connection,
 )
 from app.services.yahoo.rate_limit import (
     yahoo_throttle as _shared_throttle,
@@ -89,7 +91,9 @@ class YahooClient(
         self._throttle = throttle or _shared_throttle
         self._quote_cache = TTLCache(default_ttl=quote_cache_ttl, thread_safe=True)
         self._holdings_cache = TTLCache(
-            default_ttl=holdings_cache_ttl, max_size=100, thread_safe=True,
+            default_ttl=holdings_cache_ttl,
+            max_size=100,
+            thread_safe=True,
         )
         self._session_ttl = session_ttl
         self._session_lock = threading.Lock()
@@ -97,15 +101,19 @@ class YahooClient(
         self._session_created_at: float = 0.0
 
     def _ticker(self, symbols: list[str] | str) -> Any:
-        """Return a ``Ticker`` for ``symbols``, reusing the underlying
-        session/crumb across calls.
+        """Return a ``Ticker`` of the caller's own for ``symbols``, sharing
+        one session and crumb across calls.
 
-        Yahoo's auth handshake (consent + crumb) costs 2-3 HTTP requests.
-        Holding one ``Ticker`` and mutating its ``symbols`` property lets
-        every subsequent ``_call`` skip that overhead. The session is
-        refreshed every :data:`SESSION_TTL` seconds (rotates the random
-        browser fingerprint and renews the crumb before Yahoo expires
-        it) and on demand via :meth:`_invalidate_session` (e.g. when a
+        Yahoo's auth handshake (consent + crumb) costs 2-3 HTTP requests, so
+        the session is kept and each call gets a shallow copy of the ``Ticker``
+        that holds it. Handing out one ``Ticker`` and setting its ``symbols``
+        is wrong: calls overlap in threads, and yahooquery reads the list again
+        while it builds URLs and parses replies. The session itself is safe to
+        share, as ``curl_cffi`` gives each thread its own curl handle.
+
+        The session is refreshed every :data:`SESSION_TTL` seconds (rotates
+        the random browser fingerprint and renews the crumb before Yahoo
+        expires it) and on demand via :meth:`_invalidate_session` (e.g. when a
         ``CrumbRejected`` indicates the crumb has gone stale).
         """
         with self._session_lock:
@@ -114,9 +122,9 @@ class YahooClient(
             if self._cached_ticker is None or expired:
                 self._cached_ticker = Ticker(symbols)
                 self._session_created_at = now
-            else:
-                self._cached_ticker.symbols = symbols
-            return self._cached_ticker
+            ticker = copy.copy(self._cached_ticker)
+        ticker.symbols = symbols
+        return ticker
 
     def _invalidate_session(self) -> None:
         """Drop the cached ``Ticker`` so the next ``_ticker()`` call
@@ -139,29 +147,40 @@ class YahooClient(
         - On :class:`CrumbRejected`, retries up to ``retries`` more times
           (each preceded by a fresh throttle wait) before tripping the
           breaker and returning ``fallback()``.
+        - On a dropped connection, retries once on a new session, then lets
+          the error propagate.
         - Any other exception propagates so transient errors aren't masked.
         """
         if self._throttle.is_blocked():
             return fallback()
 
-        for attempt in range(retries + 1):
+        rejections = 0
+        reconnected = False
+        while True:
             self._throttle.wait()
             try:
                 result = fetch()
             except CrumbRejected:
                 self._invalidate_session()
-                if attempt < retries:
+                if rejections < retries:
+                    rejections += 1
                     logger.warning(
                         "Yahoo crumb rejected — retry %d/%d with fresh session",
-                        attempt + 1, retries,
+                        rejections,
+                        retries,
                     )
                     continue
                 self._throttle.record_invalid_crumb()
                 return fallback()
+            except Exception as exc:
+                if reconnected or not dropped_connection(exc):
+                    raise
+                reconnected = True
+                self._invalidate_session()
+                logger.warning("Yahoo connection dropped, retrying with fresh session: %s", exc)
+                continue
             self._throttle.record_success()
             return result
-
-        return fallback()  # unreachable; quiets the type checker
 
 
 # Process-wide singleton — every consumer imports this.

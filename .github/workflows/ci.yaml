@@ -12,7 +12,6 @@ concurrency:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   test-backend:
@@ -20,6 +19,25 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    # An empty Postgres for tests/integration/test_fresh_migrations.py, which
+    # builds a database from the migrations alone. Prod's database predates
+    # Alembic, so nothing else ever runs the early revisions.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: fibenchi
+          POSTGRES_PASSWORD: fibenchi
+          POSTGRES_DB: fibenchi
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fibenchi"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      MIGRATIONS_DATABASE_URL: postgresql+asyncpg://fibenchi:fibenchi@localhost:5432/fibenchi
     steps:
       - uses: actions/checkout@v4
 
@@ -34,6 +52,7 @@ jobs:
 
       - run: uv pip install --system -r requirements-dev.txt
       - run: ruff check .
+      - run: ruff format --check .
 
       # The cross-language contract artifacts are generated from Python sources
       # (schemas/companion.py, compute/indicators.py, price_sync.py) and
@@ -57,16 +76,15 @@ jobs:
           # files, so an exporter that starts emitting a *new* artifact would
           # leave it untracked and the check would pass while the consumer has
           # nothing to read. status reports untracked paths too.
-          DRIFT=$(git status --porcelain -- :/backend/companion.schema.json :/backend/companion.calendar.schema.json :/backend/indicator.contract.json :/backend/indicator.contract.schema.json :/backend/indicator.fixtures.json :/frontend/src/lib/generated/)
+          DRIFT=$(git status --porcelain -- :/backend/companion.schema.json :/backend/companion.calendar.schema.json :/backend/companion.portfolio-index.schema.json :/backend/companion.pulse.schema.json :/backend/indicator.contract.json :/backend/indicator.contract.schema.json :/backend/indicator.fixtures.json :/frontend/src/lib/generated/)
           if [ -n "$DRIFT" ]; then
             echo "$DRIFT"
-            git diff -- :/backend/companion.schema.json :/backend/companion.calendar.schema.json :/backend/indicator.contract.json :/backend/indicator.contract.schema.json :/backend/indicator.fixtures.json :/frontend/src/lib/generated/
+            git diff -- :/backend/companion.schema.json :/backend/companion.calendar.schema.json :/backend/companion.portfolio-index.schema.json :/backend/companion.pulse.schema.json :/backend/indicator.contract.json :/backend/indicator.contract.schema.json :/backend/indicator.fixtures.json :/frontend/src/lib/generated/
             echo "::error::Contract artifacts are stale. Run the three export scripts in backend/ and commit the result."
             exit 1
           fi
 
       - run: pytest
-      - run: uv pip install --system pip-audit
       - run: pip-audit -r requirements.txt
 
   test-frontend:
@@ -129,36 +147,3 @@ jobs:
       - name: Publish
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
         run: node scripts/release.mjs ${{ github.ref == 'refs/heads/main' && 'latest' || 'dev' }}
-
-  build-image:
-    needs: [test-backend, test-frontend]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - uses: docker/metadata-action@v5
-        id: meta
-        with:
-          images: ghcr.io/${{ github.repository }}
-          tags: |
-            type=sha
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
-            type=raw,value=dev,enable=${{ github.ref == 'refs/heads/dev' }}
-
-      - uses: docker/setup-buildx-action@v3
-
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max

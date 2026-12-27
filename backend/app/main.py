@@ -5,6 +5,7 @@ from pathlib import Path
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import FileResponse
 
@@ -20,6 +21,7 @@ from app.routers import (
     holdings,
     indicators,
     market,
+    move_scales,
     note,
     portfolio,
     prices,
@@ -181,7 +183,7 @@ app = FastAPI(
         },
         {
             "name": "companion",
-            "description": "Versioned config bundle (groups + tickers + tags) for the mobile companion app — tells it what to track; live data is fetched on-device.",
+            "description": "Versioned bundles for the mobile companion app: the config (groups + tickers + tags) that tells it what to track, the venue calendar, the portfolio index, and the pulse of recent closes and σ-Move state.",
         },
         {
             "name": "system",
@@ -189,6 +191,11 @@ app = FastAPI(
         },
     ],
 )
+
+# Nothing in front of the app compresses (Traefik on wstation has no compress
+# middleware). Starlette leaves text/event-stream uncompressed by default, so
+# the SSE quote stream still flushes each event as it is sent.
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 app.include_router(assets.router)
 app.include_router(data.router)
@@ -201,6 +208,7 @@ app.include_router(prices.router)
 app.include_router(holdings.router)
 app.include_router(indicators.router)
 app.include_router(market.router)
+app.include_router(move_scales.router)
 app.include_router(note.router)
 app.include_router(thesis.router)
 app.include_router(annotations.router)

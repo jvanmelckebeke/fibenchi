@@ -16,6 +16,7 @@ from app.background_tasks.registry import background_task
 from app.background_tasks.split_heal import heal_split_discontinuities
 from app.config import settings as app_settings
 from app.database import async_session
+from app.services.companion_pulse_service import build_pulse
 from app.services.compute.group import compute_and_cache_indicators
 from app.services.intraday import cleanup_old_intraday, fetch_and_store_intraday
 from app.services.market_calendar import any_venue_open
@@ -55,6 +56,20 @@ async def warm_all_group_caches() -> int:
     return warmed
 
 
+async def warm_pulse_cache() -> None:
+    """Build the companion pulse so the app's next open is served from cache.
+
+    The pulse carries the move scales, so this warms the board's copy too.
+    A price write moves both keys, so after a refresh this computes afresh.
+    """
+    async with async_session() as db:
+        try:
+            pulse = await build_pulse(db)
+            logger.info(f"Companion pulse cached for {len(pulse.symbols)} symbols")
+        except Exception:
+            logger.exception("Companion pulse warm failed (non-fatal)")
+
+
 async def startup_warmup() -> None:
     """Pre-compute indicator caches at startup.
 
@@ -71,6 +86,7 @@ async def startup_warmup() -> None:
     except Exception:
         logger.exception("Startup indicator warmup failed (non-fatal)")
 
+    await warm_pulse_cache()
     await bootstrap_volume_curves()
 
 
@@ -113,8 +129,11 @@ def _refresh_trigger() -> CronTrigger | None:
         )
         return None
     return CronTrigger(
-        minute=parts[0], hour=parts[1], day=parts[2],
-        month=parts[3], day_of_week=parts[4],
+        minute=parts[0],
+        hour=parts[1],
+        day=parts[2],
+        month=parts[3],
+        day_of_week=parts[4],
     )
 
 
@@ -129,7 +148,7 @@ def _refresh_trigger() -> CronTrigger | None:
 @background_task("price_refresh", trigger=_refresh_trigger)
 @background_task("price_refresh_supplemental", trigger=CronTrigger(minute="0", hour="8,16"))
 async def scheduled_refresh():
-    """Refresh all asset prices, then warm the indicator cache."""
+    """Refresh all asset prices, then warm the indicator and pulse caches."""
     logger.info("Running scheduled price refresh...")
     async with async_session() as db:
         try:
@@ -146,6 +165,8 @@ async def scheduled_refresh():
             logger.info(f"Pre-computed indicator caches for {warmed} groups")
     except Exception:
         logger.exception("Indicator pre-computation failed (non-fatal)")
+
+    await warm_pulse_cache()
 
     # Clean up old intraday data (keep only last 2 days)
     async with async_session() as db:
@@ -169,9 +190,7 @@ async def scheduled_split_heal():
         try:
             healed = await heal_split_discontinuities(db)
             if healed:
-                logger.info(
-                    f"Split heal: rebased {len(healed)} symbol(s): {', '.join(sorted(healed))}"
-                )
+                logger.info(f"Split heal: rebased {len(healed)} symbol(s): {', '.join(sorted(healed))}")
         except Exception:
             logger.exception("Split heal failed")
 
@@ -261,9 +280,7 @@ async def scheduled_price_heal():
         try:
             healed = await heal_unreconciled_prices(db)
             if healed:
-                logger.info(
-                    f"Price heal: refreshed {len(healed)} symbol(s): {', '.join(sorted(healed))}"
-                )
+                logger.info(f"Price heal: refreshed {len(healed)} symbol(s): {', '.join(sorted(healed))}")
         except Exception:
             logger.exception("Price heal failed")
         try:
@@ -271,8 +288,6 @@ async def scheduled_price_heal():
             # HOLE_SCAN_INTERVAL, so piggybacking on this job costs nothing.
             filled = await heal_interior_holes(db)
             if filled:
-                logger.info(
-                    f"Hole heal: refreshed {len(filled)} symbol(s): {', '.join(sorted(filled))}"
-                )
+                logger.info(f"Hole heal: refreshed {len(filled)} symbol(s): {', '.join(sorted(filled))}")
         except Exception:
             logger.exception("Hole heal failed")

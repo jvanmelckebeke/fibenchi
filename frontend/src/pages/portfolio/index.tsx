@@ -46,21 +46,25 @@ export function PortfolioPage() {
           // reflows under the cursor.
           <div className="grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-[3px] 2xl:grid-cols-[repeat(auto-fill,minmax(140px,1fr))] 2xl:gap-1">
             {Array.from({ length: 24 }, (_, i) => (
-              <div key={i} className="h-[62px] animate-pulse 2xl:h-[80px] rounded-[3px] bg-muted/40" />
+              <div
+                key={i}
+                className="h-[62px] animate-pulse rounded-[3px] bg-muted/40 2xl:h-[80px]"
+              />
             ))}
           </div>
         ) : sections.length === 0 ? (
-          // An empty board under the Open filter is a normal state — a
+          // An empty board under Open or Relevant is a normal state — a
           // weekend, or the hours after the US close — not an empty account.
           // Saying "no assets" there would read as a broken board.
           <p className="py-16 text-center text-sm text-muted-foreground">
-            {phaseFilter === "open" && allTiles.length > 0 ? (
+            {phaseFilter !== "all" && allTiles.length > 0 ? (
               <>
-                No markets open right now.{" "}
+                {phaseFilter === "open"
+                  ? "No markets open right now."
+                  : "Nothing has traded since 04:00."}{" "}
                 <button
                   onClick={() => setPhaseFilter("all")}
-                  className="underline underline-offset-2 hover:text-foreground"
-                >
+                  className="underline underline-offset-2 hover:text-foreground">
                   Show all {allTiles.length}
                 </button>
               </>

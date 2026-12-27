@@ -13,6 +13,7 @@ import {
   useGroups,
   useIndicators,
   useMarketPhases,
+  useMoveScales,
   useSparklines,
   useTheses,
 } from "@/lib/queries"
@@ -21,6 +22,7 @@ import { resolveSigma, sigmaExDiv, type WithheldReason } from "@/lib/sigma"
 import { marketState } from "@/lib/market-state"
 import { type PctWindow, PCT_WINDOWS } from "./color-scale"
 import { windowCutoffs, windowPct } from "./window-returns"
+import { movePercentile } from "./move-percentile"
 
 export type Phase = "premarket" | "open" | "aftermarket" | "closed"
 
@@ -65,6 +67,9 @@ export interface Tile {
   price: number | null
   /** % change over each board window (from the shared 1mo series). */
   windowPct: Record<PctWindow, number | null>
+  /** Where each window's move sits in the symbol's own history of moves over
+   * that window, 0..1. Null without a move or without enough history. */
+  windowPercentile: Record<PctWindow, number | null>
   /** The 1mo close series the windows were derived from (tooltip sparkline). */
   spark: SparklinePoint[]
   /** Sections this symbol belongs to under the active grouping (tooltip). */
@@ -73,6 +78,8 @@ export interface Tile {
   /** Venue calendar name + next scheduled phase change (tooltip). */
   calendar: string | null
   nextBell: string | null
+  /** When the venue's most recent regular session closed (UTC ISO). */
+  lastClose: string | null
   /** Whether the phase came from a live quote (vs the schedule fallback). */
   liveState: boolean
 }
@@ -90,18 +97,50 @@ export type GroupBy = "group" | "thesis"
 /** Which venue phases earn a tile. "open" is the trading session proper —
  * pre-market and after-hours are excluded on purpose: they're thin, the tile
  * carries no volume to show how thin, and the coverage badge already counts
- * "open" this way. One predicate, so the badge and the grid can't disagree. */
-export type PhaseFilter = "all" | "open"
+ * "open" this way. One predicate, so the badge and the grid can't disagree.
+ *
+ * "relevant" adds the venues whose last session closed since the viewer's
+ * night: open now, or closed after the most recent 04:00 local. */
+export type PhaseFilter = "all" | "open" | "relevant"
 
-/** Narrow the tile map to what the filter admits. A `null` phase is an
- * unresolved calendar, not an open one, so it is hidden too — the filter
- * promises "these can move", and an unknown venue can't back that. */
+/** 04:00 sits after US after-hours end (02:00 CET) and every Asian open in
+ * the book (Tokyo/Seoul 01:00–02:00, Hong Kong 02:30–03:30 CET/CEST), and
+ * before any Asian close (07:30 at the earliest). So an Asian session that
+ * closed overnight stays relevant until it reopens, and yesterday's US
+ * close drops out before morning. */
+const RELEVANCE_CUTOFF_HOUR = 4
+
+/** The most recent 04:00 in the viewer's local time, at or before `now`. */
+export function relevanceCutoff(now: Date): Date {
+  const cutoff = new Date(now)
+  cutoff.setHours(RELEVANCE_CUTOFF_HOUR, 0, 0, 0)
+  if (cutoff > now) cutoff.setDate(cutoff.getDate() - 1)
+  return cutoff
+}
+
+/** Whether `filter` admits a tile. A `null` phase is an unresolved calendar,
+ * not an open one, so it is hidden too — the filter promises "these can
+ * move", and an unknown venue can't back that. */
+export function phaseFilterAdmits(
+  filter: PhaseFilter,
+  now: Date = new Date()
+): (t: Tile) => boolean {
+  if (filter === "all") return () => true
+  if (filter === "open") return (t) => t.phase === "open"
+  const cutoff = relevanceCutoff(now).getTime()
+  return (t) =>
+    t.phase === "open" || (t.lastClose != null && new Date(t.lastClose).getTime() > cutoff)
+}
+
+/** Narrow the tile map to what the filter admits. */
 export function applyPhaseFilter(
   tiles: Map<string, Tile>,
   filter: PhaseFilter,
+  now: Date = new Date()
 ): Map<string, Tile> {
   if (filter === "all") return tiles
-  return new Map([...tiles].filter(([, t]) => t.phase === "open"))
+  const admits = phaseFilterAdmits(filter, now)
+  return new Map([...tiles].filter(([, t]) => admits(t)))
 }
 
 /** Per-symbol % change series over the covering month, shared by the tiles'
@@ -188,6 +227,22 @@ export function useBoardData(groupBy: GroupBy, phaseFilter: PhaseFilter = "all")
   } = useIndicators(fetchSymbols)
   const snapshotsPending = snapshotsFetching || snapshotsStale
   const { windows: windowReturns, series } = useWindowReturns(fetchSymbols)
+  const { data: moveScales } = useMoveScales()
+
+  const windowPercentiles = useMemo(() => {
+    const out: Record<string, Record<PctWindow, number | null>> = {}
+    for (const [sym, per] of Object.entries(windowReturns)) {
+      const scales = moveScales?.[sym]
+      const ranks = {} as Record<PctWindow, number | null>
+      for (const w of PCT_WINDOWS) {
+        const v = per[w.value]
+        const scale = scales?.[w.value]
+        ranks[w.value] = v != null && scale ? movePercentile(v, scale.quantiles) : null
+      }
+      out[sym] = ranks
+    }
+    return out
+  }, [windowReturns, moveScales])
 
   // Which sections each symbol sits in, under the active grouping — the one
   // question the tooltip can answer that the grid can't, since a tile only
@@ -204,10 +259,18 @@ export function useBoardData(groupBy: GroupBy, phaseFilter: PhaseFilter = "all")
   }, [groupBy, groups, theses])
 
   const symbolPhase = useMemo(() => {
-    const out: Record<string, { calendar: string; phase: Phase; nextBell: string | null }> = {}
+    const out: Record<
+      string,
+      { calendar: string; phase: Phase; nextBell: string | null; lastClose: string | null }
+    > = {}
     for (const [cal, entry] of Object.entries(phases ?? {}))
       for (const sym of entry.symbols)
-        out[sym] = { calendar: cal, phase: entry.phase, nextBell: entry.next_change_at }
+        out[sym] = {
+          calendar: cal,
+          phase: entry.phase,
+          nextBell: entry.next_change_at,
+          lastClose: entry.last_close_at,
+        }
     return out
   }, [phases])
 
@@ -224,19 +287,20 @@ export function useBoardData(groupBy: GroupBy, phaseFilter: PhaseFilter = "all")
       // knows: when the next hole scan runs, and whether the snapshot is merely
       // late. `pending` wins — the resolver reports an absent snapshot as
       // `no_data`, and cannot tell "not fetched" from "nothing to fetch".
-      const reason: NoReadingReason | null = resolved.status !== "withheld"
-        ? null
-        : snap == null && snapshotsPending
-          ? { kind: "pending" }
-          : resolved.reason.kind === "gap"
-            ? { ...resolved.reason, nextScanSeconds: health?.next_scan_in_seconds ?? null }
-            : resolved.reason
+      const reason: NoReadingReason | null =
+        resolved.status !== "withheld"
+          ? null
+          : snap == null && snapshotsPending
+            ? { kind: "pending" }
+            : resolved.reason.kind === "gap"
+              ? { ...resolved.reason, nextScanSeconds: health?.next_scan_in_seconds ?? null }
+              : resolved.reason
 
       const scheduled = symbolPhase[symbol]
       const liveState = quote?.market_state != null
       const phase: Phase | null = liveState
         ? marketState(quote.market_state).phase
-        : scheduled?.phase ?? null
+        : (scheduled?.phase ?? null)
 
       out.set(symbol, {
         symbol,
@@ -247,28 +311,39 @@ export function useBoardData(groupBy: GroupBy, phaseFilter: PhaseFilter = "all")
         todayPct: quote?.change_percent ?? snap?.change_pct ?? null,
         price: quote?.price ?? snap?.close ?? null,
         windowPct: windowReturns[symbol] ?? EMPTY_WINDOWS,
+        windowPercentile: windowPercentiles[symbol] ?? EMPTY_WINDOWS,
         spark: series?.[symbol] ?? [],
         sections: sectionsBySymbol[symbol] ?? [],
         phase,
         calendar: scheduled?.calendar ?? null,
         nextBell: scheduled?.nextBell ?? null,
+        lastClose: scheduled?.lastClose ?? null,
         liveState,
       })
     }
     return out
-  }, [roster, quotes, snapshots, snapshotsPending, windowReturns, series, sectionsBySymbol, symbolPhase, health])
+  }, [
+    roster,
+    quotes,
+    snapshots,
+    snapshotsPending,
+    windowReturns,
+    windowPercentiles,
+    series,
+    sectionsBySymbol,
+    symbolPhase,
+    health,
+  ])
 
   // Filtering happens on the tile map, before sections are assembled: the
   // lookups below then drop the hidden symbols by themselves, the
   // length guard clears the sections that empty out, and thesis mode's
   // "No thesis" bucket follows without a second code path.
   //
-  // `tiles` itself stays whole — the rail and the coverage badge summarise the
-  // day, which includes the venues that have already gone home.
-  const visibleTiles = useMemo(
-    () => applyPhaseFilter(tiles, phaseFilter),
-    [tiles, phaseFilter],
-  )
+  // `tiles` itself stays whole — Movers and the coverage badge summarise the
+  // day, which includes the venues that have already gone home. Most unusual
+  // scopes itself, see MostUnusualCard.
+  const visibleTiles = useMemo(() => applyPhaseFilter(tiles, phaseFilter), [tiles, phaseFilter])
 
   const sections = useMemo<BoardSection[]>(() => {
     const toTiles = (list: Asset[]) =>
