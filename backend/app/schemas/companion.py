@@ -137,7 +137,7 @@ class CompanionCalendar(_CamelModel):
     )
 
 
-#: Portfolio-index contract version, independent of the other two bundles.
+#: Portfolio-index contract version, independent of the other bundles.
 PORTFOLIO_INDEX_VERSION = 1
 
 

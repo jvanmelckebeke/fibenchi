@@ -130,15 +130,14 @@ async def _compute_snapshots_for_refs(
 ) -> dict[str, IndicatorSnapshotBase]:
     """Compute DB-backed indicator snapshots for the refs, with caching.
 
-    The snapshot *values* depend purely on (symbols, latest price date), so the
-    cache is keyed by exactly that — identical symbol sets share entries across
-    callers (group pages and the symbol-addressed indicators endpoint alike).
+    The cache is keyed by symbols, latest price date and price revisions, not by
+    group, so identical symbol sets share entries across callers (group pages and
+    the symbol-addressed indicators endpoint alike).
     """
     by_id = {ref.id: ref for ref in refs if ref.id is not None}
     if not by_id:
         return {}
 
-    # Build cache key: symbols + latest price date (scope-independent by design)
     revisions = price_revisions(by_id)
     latest_date = await PriceRepository(db).get_latest_date(list(by_id))
     cache_key = (frozenset(ref.symbol for ref in by_id.values()), latest_date, revisions)

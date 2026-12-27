@@ -28,7 +28,7 @@ CI publishes from `.github/workflows/ci.yaml`:
 - a push to `main` publishes `<version>` under `latest`
 
 `<hash>` digests the built contents, so a push that doesn't change the contract
-publishes nothing. The deployed instance runs the `dev` image, so the app pins
+publishes nothing. The deployed instance runs the `dev` branch, so the app pins
 the `dev` prerelease that matches it, not `latest`.
 
 Bump `version` in `package.json` in the PR that changes a contract. CI fails a

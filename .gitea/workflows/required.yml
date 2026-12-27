@@ -53,7 +53,6 @@ jobs:
       - name: pip-audit
         working-directory: backend
         run: |
-          pip install -q pip-audit
           pip-audit -r requirements.txt
 
   node:

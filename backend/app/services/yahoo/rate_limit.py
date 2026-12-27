@@ -17,6 +17,8 @@ Building blocks:
 - :func:`crumb_rejected` — predicate on a Yahoo response dict
 - :func:`check_crumb` — raises :class:`CrumbRejected` when the predicate fires
 - :class:`CrumbRejected` — signal used inside fetch closures
+- :func:`dropped_connection` — predicate on an exception, true when curl says
+  the connection broke
 """
 
 import logging
