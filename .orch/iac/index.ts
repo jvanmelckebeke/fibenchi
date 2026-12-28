@@ -17,6 +17,7 @@ new WebService("fibenchi", {
   port: 8000,
   // No login: only the tailnet and LAN reach it.
   auth: false,
+  tracking: { rrweb: { enabled: true, canvas: true } },
   user: "appuser",
   resources: { limits: { cpus: "1.0", memory: "1.5G" }, reservations: { memory: "128M" } },
   healthcheck: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')\""],
