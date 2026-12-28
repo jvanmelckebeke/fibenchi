@@ -311,7 +311,7 @@ class TestDateBasedStaleness:
     async def test_leaves_the_prior_session_bar_alone(self, db):
         """The ordinary mid-session state: the stored bar is the session before
         the quote's. Healing it every 10 minutes would be the opposite bug."""
-        sessions = self._sessions()
+        sessions = self._sessions("NEX.PA")
         asset = await seed_asset_with_prices(db, "NEX.PA", n_days=30)
         await self._stored_at(db, asset, sessions[1], 136.60)
 
