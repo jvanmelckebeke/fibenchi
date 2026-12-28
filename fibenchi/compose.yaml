@@ -4,7 +4,7 @@ networks:
     name: fibenchi
 services:
   fibenchi:
-    image: gitea.wstation.jarivm.be/lab/fibenchi:a6767d5af9e48e06a658f8e0f9502b6739501987@sha256:fed2487d470ff5a2dc52f18fb7b968100a012854a03a75d3e367d1368070eea0
+    image: gitea.wstation.jarivm.be/lab/fibenchi:e809a42f20f4f679a2065bd1f7609b95d4cd89d4@sha256:39b24b69df8b71aeaa822b033deb90691db84649c8bedb04d099538da98e4311
     container_name: fibenchi
     restart: unless-stopped
     deploy:
@@ -41,6 +41,8 @@ services:
       - traefik.docker.network=fibenchi
       - traefik.http.routers.fibenchi-tls.rule=Host(`fibenchi.wstation.jarivm.be`)
       - traefik.http.routers.fibenchi-tls.entrypoints=websecure
+      - traefik.http.routers.fibenchi-tls.middlewares=fibenchi-rrweb
+      - traefik.http.middlewares.fibenchi-rrweb.plugin.rrweb.options={"canvas":true}
       - traefik.http.services.fibenchi.loadbalancer.server.port=8000
       - iac.backup.hash=fcb5bb60823ee021ba7c1f35381d18900fa54dcb3d78e9e8365aa9373f3f4547
   fibenchi-db:
