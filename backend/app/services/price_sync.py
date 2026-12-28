@@ -258,6 +258,13 @@ def _frame_reaches_present(df: pd.DataFrame, ref: AssetRef) -> bool:
     return (today - last_date).days <= PURGE_FRESHNESS_DAYS
 
 
+def _ends_priceless(df: pd.DataFrame) -> bool:
+    """Whether the trailing row lacks a price. Such a frame lists a day it knows
+    nothing about, so it can't show that a stored bar for that day is wrong.
+    """
+    return not df.empty and bool(df[["open", "high", "low", "close"]].iloc[-1].isna().any())
+
+
 async def _drop_and_persist(
     db: AsyncSession,
     ref: AssetRef,
@@ -275,7 +282,7 @@ async def _drop_and_persist(
 
     The purge needs proof that this frame is authoritative about the present,
     or a truncated provider response would delete real data. Two independent
-    proofs, either sufficient:
+    proofs, either sufficient, unless the frame's trailing row has no price:
 
     * **A bar was dropped.** ``drop_unsettled_last_bar`` only fires on a bar it
       identified as the *current* session, so the frame demonstrably reached it.
@@ -304,7 +311,7 @@ async def _drop_and_persist(
     )
     count = await _upsert_prices(db, ref, kept)
     dropped = len(kept) < len(df)
-    if not kept.empty and (dropped or _frame_reaches_present(df, ref)):
+    if not kept.empty and not _ends_priceless(df) and (dropped or _frame_reaches_present(df, ref)):
         last_kept = kept.index[-1]
         last_kept = _index_date(last_kept)
         removed = await PriceRepository(db).delete_prices_after(ref.id, last_kept)

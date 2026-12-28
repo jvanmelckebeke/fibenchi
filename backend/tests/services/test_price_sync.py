@@ -755,6 +755,24 @@ async def test_drop_and_persist_current_frame_keeps_its_own_last_bar(db):
     assert latest[asset.id][0] == today
 
 
+@pytest.mark.parametrize("market_state", ["PREPRE", "REGULAR"])
+async def test_drop_and_persist_keeps_stored_bar_when_the_frame_has_no_price_for_it(db, market_state):
+    asset = Asset(symbol="NOPRICE", name="No price", type=AssetType.STOCK, currency="USD")
+    db.add(asset)
+    await db.flush()
+    today = date.today()
+    db.add(PriceHistory(asset_id=asset.id, date=today, open=59, high=59, low=59, close=59.0, volume=0))
+    await db.commit()
+
+    df = _df_ending(today, [57.5, 58.04, float("nan")])
+    anchor = (59.0, 58.04, market_state, today)
+    with patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=2):
+        await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
+
+    latest = await PriceRepository(db).get_latest_closes([asset.id])
+    assert latest[asset.id][0] == today
+
+
 # --- #635: the session date is direct evidence, so it outranks the heuristic --
 
 
