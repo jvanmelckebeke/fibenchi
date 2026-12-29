@@ -1,0 +1,48 @@
+{
+ "quoteSummary": {
+  "result": [
+   {
+    "price": {
+     "maxAge": 1,
+     "preMarketSource": "FREE_REALTIME",
+     "postMarketChangePercent": -0.00061095523,
+     "postMarketChange": -0.21002197,
+     "postMarketTime": 1798505917,
+     "postMarketPrice": 343.55,
+     "postMarketSource": "FREE_REALTIME",
+     "regularMarketChangePercent": -0.00552551,
+     "regularMarketChange": -1.91,
+     "regularMarketTime": 1798491601,
+     "priceHint": 2,
+     "regularMarketPrice": 343.76,
+     "regularMarketDayHigh": 347.99,
+     "regularMarketDayLow": 342.71,
+     "regularMarketVolume": 22678170,
+     "regularMarketPreviousClose": 345.67,
+     "regularMarketSource": "FREE_REALTIME",
+     "regularMarketOpen": 346.89,
+     "fulldayChangePercent": -0.005728038,
+     "fulldayChange": -1.980011,
+     "fulldayPrice": 343.76,
+     "exchange": "NMS",
+     "exchangeName": "NasdaqGS",
+     "exchangeDataDelayedBy": 15,
+     "marketState": "PREPRE",
+     "quoteType": "EQUITY",
+     "symbol": "AAPL",
+     "underlyingSymbol": null,
+     "shortName": "Apple Inc.",
+     "longName": "Apple Inc.",
+     "currency": "USD",
+     "quoteSourceName": "Nasdaq Real Time Price",
+     "currencySymbol": "$",
+     "fromCurrency": null,
+     "toCurrency": null,
+     "lastMarket": null,
+     "marketCap": 4995582787584
+    }
+   }
+  ],
+  "error": null
+ }
+}

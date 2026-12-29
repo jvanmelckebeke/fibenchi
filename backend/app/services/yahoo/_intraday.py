@@ -10,7 +10,6 @@ import pandas as pd
 from app.services.yahoo._base import _YahooBase
 from app.services.yahoo._history import padded_history_frame
 from app.services.yahoo.currency import resolve_currency
-from app.services.yahoo.rate_limit import check_crumb
 
 logger = logging.getLogger(__name__)
 
@@ -44,19 +43,18 @@ class _IntradayMixin(_YahooBase):
 
         def _fetch() -> dict[str, list[ProviderIntradayBar]]:
             ticker = self._ticker(symbols)
-            price_data = ticker.price
+            try:
+                price_data = self._reconnecting(lambda: self._ticker(symbols).price)
+            except Exception:
+                logger.warning("intraday: price request failed", exc_info=True)
+                price_data = {}
 
-            # yahooquery's history() doesn't expose includePrePost, so call
-            # the internal chart endpoint directly with the flag enabled.
             params = {"range": "1d", "interval": "1m", "includePrePost": "true"}
-            data = ticker._get_data("chart", params)
-
-            if isinstance(data, dict):
-                check_crumb(data)
-                for sym in symbols:
-                    sym_data = data.get(sym)
-                    if isinstance(sym_data, str):
-                        logger.debug("Yahoo intraday error for %s: %s", sym, sym_data)
+            data = self._charts(symbols, params)
+            for sym in symbols:
+                sym_data = data.get(sym)
+                if isinstance(sym_data, str):
+                    logger.debug("Yahoo intraday error for %s: %s", sym, sym_data)
 
             hist = padded_history_frame(ticker, data, params, symbols)
             if hist.empty:
@@ -156,9 +154,7 @@ class _IntradayMixin(_YahooBase):
         def _fetch() -> dict[str, pd.DataFrame]:
             ticker = self._ticker(symbols)
             params = {"range": f"{days}d", "interval": interval}
-            data = ticker._get_data("chart", params)
-            if isinstance(data, dict):
-                check_crumb(data)
+            data = self._charts(symbols, params)
 
             hist = padded_history_frame(ticker, data, params, symbols)
             if hist.empty:

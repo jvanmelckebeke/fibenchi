@@ -110,34 +110,37 @@ class _HistoryMixin(_YahooBase):
         """Fetch OHLCV for many symbols in one batch.
 
         Currency conversion and ``normalize_frame`` run per symbol, as in
-        :meth:`history`. Returns ``{}`` when the breaker is open or Yahoo
-        returns no data.
+        :meth:`history`. A symbol whose request or frame fails is logged and
+        left out, and the others are returned. Returns ``{}`` when the breaker
+        is open or Yahoo returns no data.
         """
         if not symbols:
             return {}
 
+        normalized = PERIOD_MAP.get(period.lower(), period)
+        params = {"range": normalized.lower(), "interval": "1d"}
+
         def _fetch() -> dict[str, pd.DataFrame]:
-            ticker = self._ticker(symbols)
             # ``quotes`` is one batched HTTP call regardless of N, vs.
-            # ``price`` which fans out per symbol via quoteSummary.
-            price_data = ticker.quotes
-            normalized = PERIOD_MAP.get(period.lower(), period)
-            # The chart endpoint is called directly (what ``ticker.history``
-            # does internally for a period fetch) so the raw response can be
-            # padded before frame-building — one symbol Yahoo omitted must
-            # degrade to that symbol missing, not a KeyError that costs the
-            # whole batch.
-            params = {"range": normalized.lower(), "interval": "1d"}
-            data = ticker._get_data("chart", params)
-            check_crumb(data)
-            hist = padded_history_frame(ticker, data, params, symbols)
+            # ``price`` which fans out per symbol via quoteSummary. Without it,
+            # ``resolve_currency`` falls back to the venue and skips the ones
+            # it can't be sure of.
+            try:
+                price_data = self._reconnecting(lambda: self._ticker(symbols).quotes)
+            except Exception:
+                logger.warning("batch_history: quote request failed", exc_info=True)
+                price_data = {}
 
-            if hist.empty:
-                return {}
-
+            data = self._charts(symbols, params)
             out: dict[str, pd.DataFrame] = {}
             for sym in symbols:
+                if sym not in data:
+                    continue
                 try:
+                    # A frame per symbol, so one that can't be built costs only itself.
+                    hist = padded_history_frame(self._ticker(sym), {sym: data[sym]}, params, [sym])
+                    if hist.empty:
+                        continue
                     if isinstance(hist.index, pd.MultiIndex):
                         df = hist.loc[sym].copy()
                     else:
@@ -158,9 +161,8 @@ class _HistoryMixin(_YahooBase):
                     df = _normalize_ohlcv_df(df, divisor)
                     df = normalize_frame(df, sym)
                     out[sym] = normalize_date_index(df)
-                except KeyError:
-                    logger.debug("batch_history: %s missing from Yahoo batch response", sym)
-                    continue
+                except Exception as exc:
+                    logger.warning("batch_history: %s failed; skipping: %r", sym, exc)
             return out
 
         return await asyncio.to_thread(self._call, _fetch, lambda: {})
