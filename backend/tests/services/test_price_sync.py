@@ -773,6 +773,36 @@ async def test_drop_and_persist_keeps_stored_bar_when_the_frame_has_no_price_for
     assert latest[asset.id][0] == today
 
 
+@pytest.mark.parametrize(
+    ("market_state", "stored_close", "lagging_close", "survives"),
+    [
+        ("POSTPOST", 59.0, None, True),
+        ("CLOSED", 59.0, 57.0, True),  # the frame's own bar for today is dropped
+        ("REGULAR", 59.0, None, False),  # still forming
+        ("POSTPOST", 57.0, None, False),  # never settled to the quote
+    ],
+)
+async def test_drop_and_persist_keeps_a_stored_settled_bar_the_frame_leaves_out(
+    db, market_state, stored_close, lagging_close, survives
+):
+    asset = Asset(symbol="LEFTOUT", name="Left out", type=AssetType.STOCK, currency="USD")
+    db.add(asset)
+    await db.flush()
+    today = date.today()
+    db.add(PriceHistory(asset_id=asset.id, date=today, open=59, high=59, low=59, close=stored_close, volume=0))
+    await db.commit()
+
+    df = _df_ending(today - timedelta(days=1), [57.5, 58.04])
+    if lagging_close is not None:
+        df = _df_ending(today, [57.5, 58.04, lagging_close])
+    anchor = (59.0, 58.04, market_state, today)
+    with patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=2):
+        await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
+
+    latest = await PriceRepository(db).get_latest_closes([asset.id])
+    assert (asset.id in latest) is survives
+
+
 # --- #635: the session date is direct evidence, so it outranks the heuristic --
 
 

@@ -292,6 +292,10 @@ async def _drop_and_persist(
     provider had stopped reporting was never purged: nothing was dropped, so
     nothing was deleted, and ``heal_unreconciled_prices`` re-ran this same path
     and no-opped identically, forever.
+
+    A current frame can also just lack the session's settled bar. A stored bar
+    dated ``session_date`` therefore survives the purge when no session is
+    forming and its close matches the quote's price.
     """
     price, previous_close, market_state, session_date = anchor
     if price is None or previous_close is None:
@@ -314,7 +318,12 @@ async def _drop_and_persist(
     if not kept.empty and not _ends_priceless(df) and (dropped or _frame_reaches_present(df, ref)):
         last_kept = kept.index[-1]
         last_kept = _index_date(last_kept)
-        removed = await PriceRepository(db).delete_prices_after(ref.id, last_kept)
+        repo = PriceRepository(db)
+        if session_date is not None and session_date > last_kept and not is_session_forming(market_state):
+            stored = await repo.get_prices_at_dates([ref.id], {session_date})
+            if _reconciles(stored.get((ref.id, session_date)), price):
+                last_kept = session_date
+        removed = await repo.delete_prices_after(ref.id, last_kept)
         if removed and not dropped:
             logger.info(
                 "%s: purged %d orphaned row(s) after %s — the provider no longer "
