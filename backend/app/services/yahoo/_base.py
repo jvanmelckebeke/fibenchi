@@ -34,6 +34,14 @@ class _YahooBase:
         """Run ``fetch`` under the throttle/breaker; return ``fallback()`` on failure."""
 
     @abstractmethod
+    def _reconnecting(self, request: Callable[[], Any]) -> Any:
+        """Run ``request``, once more on a new session if its connection broke."""
+
+    @abstractmethod
+    def _charts(self, symbols: list[str], params: dict) -> dict:
+        """Raw chart replies by symbol, for the requests that arrived."""
+
+    @abstractmethod
     def _ticker(self, symbols: list[str] | str) -> Any:
         """Single point where ``yahooquery.Ticker`` is instantiated.
 

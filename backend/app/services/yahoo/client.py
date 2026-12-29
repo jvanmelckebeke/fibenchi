@@ -35,6 +35,7 @@ from app.services.yahoo._validation import _ValidationMixin
 from app.services.yahoo.rate_limit import (
     CrumbRejected,
     YahooThrottle,
+    check_crumb,
     dropped_connection,
 )
 from app.services.yahoo.rate_limit import (
@@ -148,6 +149,30 @@ class YahooClient(
             self._invalidate_session()
             logger.warning("Yahoo connection dropped, retrying with fresh session: %s", exc)
             return request()
+
+    def _charts(self, symbols: list[str], params: dict) -> dict:
+        """Raw chart replies by symbol, for the requests that arrived.
+
+        One request per symbol: yahooquery given the whole list sends them in
+        turn and loses every reply when one raises. The crumb check reads the
+        replies together, since one rejected symbol is not a block.
+
+        Called from inside a :meth:`_call` fetch.
+        """
+
+        def _request(symbol: str) -> dict:
+            # ``history`` can't pass extra params such as ``includePrePost``,
+            # and needs the raw reply padded before it builds a frame.
+            return self._ticker(symbol)._get_data("chart", dict(params))
+
+        data: dict = {}
+        for symbol in symbols:
+            try:
+                data.update(self._reconnecting(lambda: _request(symbol)))
+            except Exception as exc:
+                logger.warning("Yahoo chart request for %s failed; skipping: %r", symbol, exc)
+        check_crumb(data)
+        return data
 
     def _call(
         self,

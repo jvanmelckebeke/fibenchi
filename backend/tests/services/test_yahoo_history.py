@@ -1,15 +1,18 @@
 """Tests for Yahoo Finance OHLCV history fetching."""
 
 from datetime import date
-from unittest.mock import MagicMock, PropertyMock, patch
+from functools import partial
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
 from curl_cffi import CurlECode
 from curl_cffi.requests.exceptions import code2error
+from yahooquery import Ticker
 
 from app.services.yahoo import yahoo_client
 from app.services.yahoo._parsers import PERIOD_MAP
+from tests.services.yahoo_fakes import RecordedSession
 
 pytestmark = pytest.mark.asyncio(loop_scope="function")
 
@@ -347,62 +350,52 @@ class TestBatchHistory:
         assert await yahoo_client.batch_history(["HSBA.L"]) == {}
 
 
-def _failing_batch_ticker(failures: dict[str, list[Exception]], quotes_error: Exception | None = None):
-    """A Ticker per call whose chart request raises the errors queued for its symbol."""
-    symbols = list(failures)
-
-    def _make(requested):
-        ticker = _batch_ticker(symbols, _make_multi_index_df(symbols, n=5))
-        if isinstance(requested, str):
-            queued = failures[requested]
-            reply = {requested: {"timestamp": [1]}}
-            ticker._get_data.side_effect = lambda *a, **k: _raise(queued.pop(0)) if queued else reply
-        elif quotes_error:
-            type(ticker).quotes = PropertyMock(side_effect=quotes_error)
-        return ticker
-
-    return _make
-
-
-def _raise(error: Exception):
-    raise error
-
-
 def _curl_error(code: CurlECode) -> Exception:
     return code2error(code, "")(f"curl: ({int(code)})", code)
 
 
-class TestBatchFailureIsolation:
+async def _fetch_against(session: RecordedSession, method: str, symbols: list[str]) -> list[str]:
+    yahoo_client._invalidate_session()
+    with patch("app.services.yahoo.client.Ticker", partial(Ticker, session=session)):
+        result = await getattr(yahoo_client, method)(symbols)
+    yahoo_client._invalidate_session()
+    return sorted(result)
+
+
+@pytest.mark.parametrize("method", ["batch_history", "intraday", "intraday_history"])
+class TestChartFailureIsolation:
     """One failed request costs what it was for, not the batch."""
 
-    @pytest.fixture(autouse=True)
-    def _new_ticker_per_call(self):
-        # ``_ticker`` copies one cached Ticker and sets its symbols, which a
-        # per-symbol mock can't see.
-        with patch.object(yahoo_client, "_ticker", side_effect=lambda s: self.factory(s)):
-            yield
+    SYMBOLS = ["AAPL", "MSFT", "NVDA"]
 
-    async def test_timed_out_symbol_is_logged_and_the_rest_return(self, caplog):
-        self.factory = _failing_batch_ticker(
-            {"AAPL": [], "SLOW": [_curl_error(CurlECode.OPERATION_TIMEDOUT)], "MSFT": []}
-        )
+    async def test_timed_out_symbol_is_logged_and_the_rest_return(self, method, caplog):
+        session = RecordedSession(errors={"MSFT": [_curl_error(CurlECode.OPERATION_TIMEDOUT)]})
 
-        result = await yahoo_client.batch_history(["AAPL", "SLOW", "MSFT"])
+        assert await _fetch_against(session, method, self.SYMBOLS) == ["AAPL", "NVDA"]
+        assert "request for MSFT failed" in caplog.text
 
-        assert sorted(result) == ["AAPL", "MSFT"]
-        assert "SLOW failed" in caplog.text
+    async def test_dropped_connection_repeats_that_symbol(self, method):
+        session = RecordedSession(errors={"MSFT": [_curl_error(CurlECode.HTTP2)]})
 
-    async def test_dropped_connection_repeats_that_symbol(self):
-        self.factory = _failing_batch_ticker({"AAPL": [_curl_error(CurlECode.HTTP2)], "MSFT": []})
+        assert await _fetch_against(session, method, self.SYMBOLS) == self.SYMBOLS
 
-        assert sorted(await yahoo_client.batch_history(["AAPL", "MSFT"])) == ["AAPL", "MSFT"]
+    async def test_omitted_symbol_is_left_out(self, method):
+        session = RecordedSession(replies={"MSFT": {"chart": {"result": [], "error": None}}})
 
-    async def test_failed_quote_request_keeps_the_charts(self):
-        self.factory = _failing_batch_ticker(
-            {"AAPL": [], "MSFT": []}, quotes_error=_curl_error(CurlECode.OPERATION_TIMEDOUT)
-        )
+        assert await _fetch_against(session, method, self.SYMBOLS) == ["AAPL", "NVDA"]
 
-        assert sorted(await yahoo_client.batch_history(["AAPL", "MSFT"])) == ["AAPL", "MSFT"]
+    async def test_one_rejected_crumb_costs_one_symbol(self, method):
+        rejected = {"chart": {"result": None, "error": {"description": "Invalid Crumb"}}}
+        session = RecordedSession(replies={"MSFT": rejected})
+
+        assert await _fetch_against(session, method, self.SYMBOLS) == ["AAPL", "NVDA"]
+        assert not yahoo_client._throttle.is_blocked()
+
+
+async def test_failed_quote_request_keeps_the_charts():
+    session = RecordedSession(errors={"quote": [_curl_error(CurlECode.OPERATION_TIMEDOUT)]})
+
+    assert await _fetch_against(session, "batch_history", ["AAPL", "MSFT"]) == ["AAPL", "MSFT"]
 
 
 class TestOmittedSymbolPadding:
@@ -412,7 +405,7 @@ class TestOmittedSymbolPadding:
     500'd holdings-indicators)."""
 
     @patch("app.services.yahoo.client.Ticker")
-    async def test_batch_pads_omitted_symbol(self, mock_ticker_cls):
+    async def test_pads_omitted_symbol(self, mock_ticker_cls):
         """The omitted symbol is padded into the raw response as an empty
         payload, so yahooquery filters it instead of KeyError-ing."""
         df = _make_multi_index_df(["AAPL"], n=5)
@@ -424,7 +417,7 @@ class TestOmittedSymbolPadding:
         )
         mock_ticker_cls.return_value = ticker
 
-        result = await yahoo_client.batch_history(["AAPL", "2914.T"])
+        result = await yahoo_client.intraday_history(["AAPL", "2914.T"])
 
         assert "AAPL" in result
         assert "2914.T" not in result

@@ -10,7 +10,7 @@ from app.services.yahoo._base import _YahooBase
 from app.services.yahoo._parsers import PERIOD_MAP, normalize_date_index
 from app.services.yahoo.currency import _normalize_ohlcv_df, resolve_currency
 from app.services.yahoo.normalize import normalize_frame
-from app.services.yahoo.rate_limit import CrumbRejected, check_crumb
+from app.services.yahoo.rate_limit import check_crumb
 
 logger = logging.getLogger(__name__)
 
@@ -120,14 +120,6 @@ class _HistoryMixin(_YahooBase):
         normalized = PERIOD_MAP.get(period.lower(), period)
         params = {"range": normalized.lower(), "interval": "1d"}
 
-        def _chart(sym: str) -> tuple:
-            ticker = self._ticker(sym)
-            # The chart endpoint is called directly (what ``ticker.history``
-            # does internally for a period fetch) so the raw response can be
-            # padded before frame-building: a symbol Yahoo omitted must not
-            # raise KeyError.
-            return ticker, ticker._get_data("chart", params)
-
         def _fetch() -> dict[str, pd.DataFrame]:
             # ``quotes`` is one batched HTTP call regardless of N, vs.
             # ``price`` which fans out per symbol via quoteSummary. Without it,
@@ -139,14 +131,14 @@ class _HistoryMixin(_YahooBase):
                 logger.warning("batch_history: quote request failed", exc_info=True)
                 price_data = {}
 
+            data = self._charts(symbols, params)
             out: dict[str, pd.DataFrame] = {}
-            # One chart request per symbol: yahooquery given the whole list
-            # sends them in turn and loses every reply when one raises.
             for sym in symbols:
+                if sym not in data:
+                    continue
                 try:
-                    ticker, data = self._reconnecting(lambda: _chart(sym))
-                    check_crumb(data)
-                    hist = padded_history_frame(ticker, data, params, [sym])
+                    # A frame per symbol, so one that can't be built costs only itself.
+                    hist = padded_history_frame(self._ticker(sym), {sym: data[sym]}, params, [sym])
                     if hist.empty:
                         continue
                     if isinstance(hist.index, pd.MultiIndex):
@@ -169,9 +161,6 @@ class _HistoryMixin(_YahooBase):
                     df = _normalize_ohlcv_df(df, divisor)
                     df = normalize_frame(df, sym)
                     out[sym] = normalize_date_index(df)
-                except CrumbRejected:
-                    # Yahoo is blocking us, not this symbol: ``_call`` handles it.
-                    raise
                 except Exception as exc:
                     logger.warning("batch_history: %s failed; skipping: %r", sym, exc)
             return out
