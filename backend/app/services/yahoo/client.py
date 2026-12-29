@@ -133,6 +133,22 @@ class YahooClient(
             self._cached_ticker = None
             self._session_created_at = 0.0
 
+    def _reconnecting(self, request: Callable[[], _T]) -> _T:
+        """Run ``request``, once more on a new session if its connection broke.
+
+        For one request among many inside a :meth:`_call` fetch, so a drop
+        repeats that request and not the whole fetch. ``request`` must take its
+        own ``_ticker()``.
+        """
+        try:
+            return request()
+        except Exception as exc:
+            if not dropped_connection(exc):
+                raise
+            self._invalidate_session()
+            logger.warning("Yahoo connection dropped, retrying with fresh session: %s", exc)
+            return request()
+
     def _call(
         self,
         fetch: Callable[[], _T],

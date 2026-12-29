@@ -1,10 +1,12 @@
 """Tests for Yahoo Finance OHLCV history fetching."""
 
 from datetime import date
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import pandas as pd
 import pytest
+from curl_cffi import CurlECode
+from curl_cffi.requests.exceptions import code2error
 
 from app.services.yahoo import yahoo_client
 from app.services.yahoo._parsers import PERIOD_MAP
@@ -343,6 +345,64 @@ class TestBatchHistory:
         mock_ticker_cls.return_value = _batch_ticker(["HSBA.L"], df, quotes={})
 
         assert await yahoo_client.batch_history(["HSBA.L"]) == {}
+
+
+def _failing_batch_ticker(failures: dict[str, list[Exception]], quotes_error: Exception | None = None):
+    """A Ticker per call whose chart request raises the errors queued for its symbol."""
+    symbols = list(failures)
+
+    def _make(requested):
+        ticker = _batch_ticker(symbols, _make_multi_index_df(symbols, n=5))
+        if isinstance(requested, str):
+            queued = failures[requested]
+            reply = {requested: {"timestamp": [1]}}
+            ticker._get_data.side_effect = lambda *a, **k: _raise(queued.pop(0)) if queued else reply
+        elif quotes_error:
+            type(ticker).quotes = PropertyMock(side_effect=quotes_error)
+        return ticker
+
+    return _make
+
+
+def _raise(error: Exception):
+    raise error
+
+
+def _curl_error(code: CurlECode) -> Exception:
+    return code2error(code, "")(f"curl: ({int(code)})", code)
+
+
+class TestBatchFailureIsolation:
+    """One failed request costs what it was for, not the batch."""
+
+    @pytest.fixture(autouse=True)
+    def _new_ticker_per_call(self):
+        # ``_ticker`` copies one cached Ticker and sets its symbols, which a
+        # per-symbol mock can't see.
+        with patch.object(yahoo_client, "_ticker", side_effect=lambda s: self.factory(s)):
+            yield
+
+    async def test_timed_out_symbol_is_logged_and_the_rest_return(self, caplog):
+        self.factory = _failing_batch_ticker(
+            {"AAPL": [], "SLOW": [_curl_error(CurlECode.OPERATION_TIMEDOUT)], "MSFT": []}
+        )
+
+        result = await yahoo_client.batch_history(["AAPL", "SLOW", "MSFT"])
+
+        assert sorted(result) == ["AAPL", "MSFT"]
+        assert "SLOW failed" in caplog.text
+
+    async def test_dropped_connection_repeats_that_symbol(self):
+        self.factory = _failing_batch_ticker({"AAPL": [_curl_error(CurlECode.HTTP2)], "MSFT": []})
+
+        assert sorted(await yahoo_client.batch_history(["AAPL", "MSFT"])) == ["AAPL", "MSFT"]
+
+    async def test_failed_quote_request_keeps_the_charts(self):
+        self.factory = _failing_batch_ticker(
+            {"AAPL": [], "MSFT": []}, quotes_error=_curl_error(CurlECode.OPERATION_TIMEDOUT)
+        )
+
+        assert sorted(await yahoo_client.batch_history(["AAPL", "MSFT"])) == ["AAPL", "MSFT"]
 
 
 class TestOmittedSymbolPadding:
