@@ -168,9 +168,15 @@ class YahooClient(
         data: dict = {}
         for symbol in symbols:
             try:
-                data.update(self._reconnecting(lambda: _request(symbol)))
+                reply = self._reconnecting(lambda: _request(symbol))
             except Exception as exc:
                 logger.warning("Yahoo chart request for %s failed; skipping: %r", symbol, exc)
+                continue
+            # yahooquery answers a body that isn't JSON with an ``error`` entry.
+            if symbol in reply:
+                data[symbol] = reply[symbol]
+            else:
+                logger.warning("Yahoo chart request for %s failed; skipping: %r", symbol, reply)
         check_crumb(data)
         return data
 

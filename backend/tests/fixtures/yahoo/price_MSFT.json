@@ -1,0 +1,48 @@
+{
+ "quoteSummary": {
+  "result": [
+   {
+    "price": {
+     "maxAge": 1,
+     "preMarketSource": "FREE_REALTIME",
+     "postMarketChangePercent": 0.0013369743,
+     "postMarketChange": 0.6199951,
+     "postMarketTime": 1798505577,
+     "postMarketPrice": 464.35,
+     "postMarketSource": "FREE_REALTIME",
+     "regularMarketChangePercent": -0.00621476,
+     "regularMarketChange": -2.89999,
+     "regularMarketTime": 1798491601,
+     "priceHint": 2,
+     "regularMarketPrice": 463.73,
+     "regularMarketDayHigh": 467.08,
+     "regularMarketDayLow": 461.62,
+     "regularMarketVolume": 11003117,
+     "regularMarketPreviousClose": 466.63,
+     "regularMarketSource": "FREE_REALTIME",
+     "regularMarketOpen": 465.9225,
+     "fulldayChangePercent": -0.005379015,
+     "fulldayChange": -2.5100098,
+     "fulldayPrice": 463.73,
+     "exchange": "NMS",
+     "exchangeName": "NasdaqGS",
+     "exchangeDataDelayedBy": 15,
+     "marketState": "PREPRE",
+     "quoteType": "EQUITY",
+     "symbol": "MSFT",
+     "underlyingSymbol": null,
+     "shortName": "Microsoft Corporation",
+     "longName": "Microsoft Corporation",
+     "currency": "USD",
+     "quoteSourceName": "Nasdaq Real Time Price",
+     "currencySymbol": "$",
+     "fromCurrency": null,
+     "toCurrency": null,
+     "lastMarket": null,
+     "marketCap": 3443749289984
+    }
+   }
+  ],
+  "error": null
+ }
+}
