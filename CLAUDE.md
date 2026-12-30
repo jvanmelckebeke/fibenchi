@@ -44,6 +44,11 @@ ruff check . && ruff format --check .     # Lint + format check (CI runs both)
 ruff format .                     # Fix formatting
 ```
 
+Without the containers, as in a fresh clone, run the tests from `backend/` with `uv`, which builds the environment itself. Keep `--python 3.12`: these requirements don't run on every newer Python.
+```bash
+uv run --no-project --python 3.12 --with-requirements requirements-dev.txt python -m pytest
+```
+
 **Frontend** (run inside container: `docker compose exec frontend <cmd>`):
 ```bash
 pnpm run lint                     # ESLint, then prettier --check
