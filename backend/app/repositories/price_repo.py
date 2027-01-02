@@ -184,23 +184,15 @@ class PriceRepository:
         )
         return {(p.asset_id, p.date): p.close for p in result.scalars().all()}
 
-    async def delete_prices_after(self, asset_id: int, last_date: date) -> int:
-        """Delete stored bars strictly after ``last_date`` for one asset.
-
-        Purges a stale current-session partial that a re-sync dropped from its
-        fetched frame but left orphaned in the DB — an upsert can only update
-        the rows it received, never remove one it no longer has. Returns the
-        number of rows deleted.
-        """
+    async def get_closes_after(self, asset_id: int, last_date: date) -> list[tuple[date, float]]:
+        """Stored (date, close) strictly after ``last_date``, read as columns so
+        a row already loaded in the session can't answer with an old close."""
         result = await self.db.execute(
-            delete(PriceHistory).where(
-                PriceHistory.asset_id == asset_id,
-                PriceHistory.date > last_date,
-            )
+            select(PriceHistory.date, PriceHistory.close)
+            .where(PriceHistory.asset_id == asset_id, PriceHistory.date > last_date)
+            .order_by(PriceHistory.date)
         )
-        removed = result.rowcount or 0
-        await self._commit_write(asset_id, removed)
-        return removed
+        return [tuple(row) for row in result.all()]
 
     async def find_price_steps(
         self,
@@ -366,20 +358,20 @@ class PriceRepository:
             )
         return rows
 
-    async def upsert_prices(self, ref: AssetRef, df: pd.DataFrame) -> int:
-        """Upsert price rows from a DataFrame. Returns row count.
+    async def upsert_prices(self, ref: AssetRef, df: pd.DataFrame) -> list[date]:
+        """Upsert price rows from a DataFrame. Returns the dates written.
 
         Uses ON CONFLICT DO UPDATE, in chunks. The statement names the key
         columns, not ``uq_asset_date``, so the SQLite test database runs it too.
         """
         if df.empty:
-            return 0
+            return []
 
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
         rows = self.build_price_rows(ref, df)
         if not rows:
-            return 0
+            return []
 
         updated = ["open", "high", "low", "close", "volume"]
         if "dividend" in rows[0]:
@@ -393,4 +385,4 @@ class PriceRepository:
             )
             await self.db.execute(stmt)
         await self._commit_write(ref.id, len(rows))
-        return len(rows)
+        return [row["date"] for row in rows]

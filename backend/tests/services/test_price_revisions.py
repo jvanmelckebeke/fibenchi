@@ -95,15 +95,15 @@ async def test_a_corrected_close_reaches_the_pulse(db):
     assert after.symbols["AAPL"].closes[-1].close == 500.0
 
 
-async def test_a_purge_moves_the_revision_and_an_empty_one_does_not(db):
+async def test_a_delete_moves_the_revision_and_an_empty_one_does_not(db):
     asset, bars = await _book(db)
     repo = PriceRepository(db)
     start = price_revisions([asset.id])
 
-    await repo.delete_prices_after(asset.id, date.today())
+    await repo.delete_prices_on(asset.id, [date.today() + timedelta(days=1)])
     assert price_revisions([asset.id]) == start
 
-    await repo.delete_prices_after(asset.id, date.today() - timedelta(days=1))
+    await repo.delete_prices_on(asset.id, [date.today()])
     assert price_revisions([asset.id]) != start
 
 

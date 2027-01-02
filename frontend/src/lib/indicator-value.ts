@@ -2,7 +2,7 @@
  * What one indicator cell is entitled to show — for every indicator, not just σ.
  *
  * A snapshot describes the last *settled* daily bar, because price-sync drops
- * the forming one (`drop_unsettled_last_bar`). So while a venue is open, every
+ * the forming one (`drop_unsettled`). So while a venue is open, every
  * stored value in that snapshot is the previous session's, rendered beside a
  * live price from this one. Most indicators have no choice about that; a few
  * hold a settled baseline the live quote completes, and those declare a

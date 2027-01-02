@@ -96,7 +96,7 @@ def _frame(closes: dict, splits: dict | None = None) -> pd.DataFrame:
 def _provider(frame: pd.DataFrame | Exception, persist=None):
     """Stand in for the fetch + persist half of the heal.
 
-    Persistence is ``_drop_and_persist``, shared with every other sync path and
+    Persistence is ``store_frame``, shared with every other sync path and
     tested there; what this module owns is what happens around it.
     """
     calls: list[str] = []
@@ -107,14 +107,14 @@ def _provider(frame: pd.DataFrame | Exception, persist=None):
             raise frame
         return frame
 
-    async def _store(session, ref, df, anchor):
+    async def _store(session, ref, df, quote):
         if persist is not None:
             await persist(session, ref, df)
         return len(df)
 
     with (
-        patch.object(split_heal, "_drop_and_persist", side_effect=_store),
-        patch.object(split_heal, "_quote_anchors", return_value={}),
+        patch.object(split_heal, "store_frame", side_effect=_store),
+        patch.object(split_heal, "fetch_session_quotes", return_value={}),
         patch.object(split_heal, "get_price_provider") as get_provider,
     ):
         get_provider.return_value.fetch_history = _fetch
@@ -155,8 +155,8 @@ class TestRepair:
             return _frame({D[0]: 47.20, D[1]: 45.715, D[2]: 45.53})
 
         with (
-            patch.object(split_heal, "_drop_and_persist", return_value=3),
-            patch.object(split_heal, "_quote_anchors", return_value={}),
+            patch.object(split_heal, "store_frame", return_value=3),
+            patch.object(split_heal, "fetch_session_quotes", return_value={}),
             patch.object(split_heal, "get_price_provider") as get_provider,
         ):
             get_provider.return_value.fetch_history = _fetch

@@ -15,11 +15,6 @@ from app.repositories.price_repo import PriceRepository
 from app.schemas.quote import Quote
 from app.services.price_providers.yahoo import YahooPriceProvider
 from app.services.price_sync import (
-    _NO_ANCHOR,
-    _drop_and_persist,
-    _drop_unanchored_trailing_bar,
-    _upsert_prices,
-    drop_unsettled_last_bar,
     sync_all_prices,
     sync_asset_prices,
     sync_asset_prices_range,
@@ -197,15 +192,6 @@ async def test_sync_range_ending_yesterday_keeps_the_stored_bar_of_today(db):
     assert latest[asset.id][0] == date.today()
 
 
-# --- _upsert_prices ---
-
-
-async def test_upsert_empty_dataframe(db):
-    """Empty DataFrame returns 0 without touching the DB."""
-    count = await _upsert_prices(db, 999, pd.DataFrame())
-    assert count == 0
-
-
 # --- sync_all_prices ---
 
 
@@ -343,7 +329,7 @@ async def test_sync_all_main_loop_failure_is_non_fatal(db):
     )
     await db.commit()
 
-    async def fake_persist(_db, ref, _df, _anchor):
+    async def fake_persist(_db, ref, _df, _quote):
         if ref.symbol == "BAD":
             raise RuntimeError("boom")
         return 10
@@ -353,7 +339,7 @@ async def test_sync_all_main_loop_failure_is_non_fatal(db):
     mock_prov = _mock_provider(batch_fetch_history={"BAD": _make_df(), "GOOD": _make_df()})
     with (
         patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
-        patch("app.services.price_sync._drop_and_persist", side_effect=fake_persist),
+        patch("app.services.price_sync.store_frame", side_effect=fake_persist),
         patch.object(db, "rollback", new_callable=AsyncMock) as mock_rollback,
     ):
         counts = await sync_all_prices(db, period="1y")
@@ -361,78 +347,6 @@ async def test_sync_all_main_loop_failure_is_non_fatal(db):
     assert counts == {"GOOD": 10}
     assert "BAD" not in counts
     mock_rollback.assert_awaited_once()
-
-
-# --- drop_unsettled_last_bar (settlement reconciliation) ---
-#
-# The last stored bar must reconcile with the live quote or the frontend blanks
-# σ-Move. Each case names a real ticker observed on the watchlist (group 5).
-
-
-@pytest.mark.parametrize(
-    "name,closes,price,prev,state,expect_drop",
-    [
-        # In-progress US session (REGULAR): partial bar, drop even though it matched
-        # the live price at capture — it drifts as the session continues (IBM's case).
-        ("IBM open-partial", [305.0, 290.23, 224.14], 220.84, 290.23, "REGULAR", True),
-        # Open session whose partial still matches the live price now: still dropped,
-        # because keeping it would blank σ-Move once the price moves on (MNST's case).
-        ("MNST open", [96.5, 97.07, 97.44], 97.565, 97.07, "REGULAR", True),
-        # Closed EU session, Yahoo daily bar not yet settled to the official close.
-        ("PRY.MI unsettled", [130.0, 133.35, 137.0], 137.85, 133.35, "POSTPOST", True),
-        # Closed session, within 0.5% of the settled close — keep (shows stored vnr).
-        ("MT.AS within-tol", [57.5, 58.04, 59.0], 58.72, 58.04, "POSTPOST", False),
-        # Closed, exact settled close — keep (Asian bar published overnight: f69ff59).
-        ("001440.KS settled", [28500.0, 28300.0, 28000.0], 28000.0, 28300.0, "PREPRE", False),
-        # Fully closed session, last bar equals current price — keep.
-        ("completed bar", [90.0, 95.0, 100.0], 100.0, 95.0, "CLOSED", False),
-    ],
-)
-async def test_drop_unsettled_cases(name, closes, price, prev, state, expect_drop):
-    df = _df_from_closes(closes)
-    out = drop_unsettled_last_bar(df, price, prev, state)
-    if expect_drop:
-        assert len(out) == len(df) - 1, name
-        assert float(out.iloc[-1]["close"]) == closes[-2], name
-    else:
-        assert len(out) == len(df), name
-
-
-async def test_drop_unsettled_no_today_bar_kept():
-    """Market open but no current-session bar yet (halt): completed bar is kept."""
-    # Last bar (100.0) is yesterday's completed close == quote previous_close;
-    # its predecessor (98.0) does NOT match previous_close, so it's not treated
-    # as an in-progress session even though today's live price (101.0) differs.
-    df = _df_from_closes([95.0, 98.0, 100.0])
-    out = drop_unsettled_last_bar(df, price=101.0, previous_close=100.0, market_state="REGULAR")
-    assert len(out) == len(df)
-
-
-async def test_drop_unsettled_missing_quote_kept():
-    """No quote anchors (fetch failed) → store every bar (prior behaviour)."""
-    df = _df_from_closes([100.0, 105.0, 130.0])
-    assert len(drop_unsettled_last_bar(df, None, None, "REGULAR")) == len(df)
-    assert len(drop_unsettled_last_bar(df, 130.0, None, "REGULAR")) == len(df)
-
-
-async def test_drop_unsettled_logs_closed_market_lag(caplog):
-    """Dropping a closed session's lagging bar is logged with the symbol.
-
-    This is the path that leaves a symbol without its latest session's bar —
-    the state the heal job repairs — so it must be diagnosable from logs.
-    """
-    df = _df_from_closes([130.0, 133.35, 137.0])
-    with caplog.at_level(logging.INFO, logger="app.services.price_sync"):
-        out = drop_unsettled_last_bar(df, 137.85, 133.35, "POSTPOST", symbol="PRY.MI")
-    assert len(out) == len(df) - 1
-    assert "PRY.MI" in caplog.text
-    assert "settled" in caplog.text
-
-
-async def test_drop_unsettled_short_frame_kept():
-    """A single-row frame has no predecessor to reconcile — unchanged."""
-    df = _df_from_closes([100.0])
-    assert len(drop_unsettled_last_bar(df, 120.0, 100.0, "REGULAR")) == 1
 
 
 async def test_sync_all_drops_unsettled_bar(db):
@@ -469,58 +383,6 @@ async def test_sync_all_keeps_settled_bar(db):
     assert await _stored_closes(db, a1) == [57.5, 58.04, 59.0]  # nothing dropped
 
 
-# --- drop_unsettled_last_bar: session-date guard (mid-session Yahoo lag) ---
-#
-# When Yahoo hasn't appended today's forming bar yet, the trailing row is a
-# *completed* prior session whose own predecessor can coincidentally fall within
-# tol of previous_close (a flat prior day). The close heuristic alone would drop
-# that real bar; the session date keeps it.
-
-
-async def test_drop_unsettled_keeps_completed_bar_before_session():
-    """A trailing bar dated before the live session is completed → kept, even
-    when its predecessor reconciles with previous_close (the flat-day misfire)."""
-    # Last bar (100.0) is yesterday; predecessor (99.8) is within 0.5% of the
-    # quote's previous_close (100.0) — the exact coincidence that misfires.
-    df = _df_from_closes([100.0, 99.8, 100.0])
-    session_date = date(2025, 1, 7)  # after the last bar's date (2025-01-06)
-    out = drop_unsettled_last_bar(
-        df,
-        price=102.0,
-        previous_close=100.0,
-        market_state="REGULAR",
-        session_date=session_date,
-    )
-    assert len(out) == len(df)  # kept — it is a completed prior session
-
-    # Without the session date the close heuristic can't tell and drops it —
-    # this is the latent bug the guard closes.
-    out_no_date = drop_unsettled_last_bar(df, 102.0, 100.0, "REGULAR")
-    assert len(out_no_date) == len(df) - 1
-
-
-async def test_drop_unsettled_drops_forming_bar_on_session_date():
-    """A trailing bar dated on the live session is the forming bar → still dropped."""
-    df = _df_from_closes([305.0, 290.23, 224.14])
-    out = drop_unsettled_last_bar(
-        df,
-        price=220.84,
-        previous_close=290.23,
-        market_state="REGULAR",
-        session_date=date(2025, 1, 6),  # == the last bar's date
-    )
-    assert len(out) == len(df) - 1
-    assert float(out.iloc[-1]["close"]) == 290.23
-
-
-# --- anchorless guard (#586): no quote → withhold a possible live partial ---
-#
-# Observed 2026-08-05 on staging: a failed quote batch during EU market hours
-# made every open-market symbol store its live forming bar as that session's
-# close. Without an anchor the trailing bar dated on the venue's current local
-# date is withheld; everything earlier is settled and stores as usual.
-
-
 def _df_ending(end, closes):
     """OHLCV frame whose last bar is dated ``end`` (consecutive calendar days)."""
     n = len(closes)
@@ -535,228 +397,6 @@ def _df_ending(end, closes):
         },
         index=dates,
     )
-
-
-async def test_anchorless_withholds_current_session_bar():
-    """A trailing bar dated today (no venue → server date) is withheld."""
-    # A plain str ref has no venue, so the guard falls back to date.today().
-    df = _df_ending(date.today(), [100.0, 101.0, 102.0])
-    out = _drop_unanchored_trailing_bar(df, "NOVENUE")
-    assert len(out) == len(df) - 1
-    assert float(out.iloc[-1]["close"]) == 101.0
-
-
-async def test_anchorless_keeps_settled_bars():
-    """A frame ending before today is all settled — nothing withheld."""
-    # Two days back: behind "today" in every venue timezone, so the assertion
-    # can't flake around midnight for a venue-resolved ref either.
-    df = _df_ending(date.today() - pd.Timedelta(days=2), [100.0, 101.0, 102.0])
-    assert len(_drop_unanchored_trailing_bar(df, "NOVENUE")) == len(df)
-    assert len(_drop_unanchored_trailing_bar(df, AssetRef("AAPL"))) == len(df)
-
-
-async def test_anchorless_empty_frame():
-    assert _drop_unanchored_trailing_bar(pd.DataFrame(), "NOVENUE").empty
-
-
-async def test_anchorless_persist_withholds_and_never_purges(db):
-    """_drop_and_persist without an anchor drops today's bar from the upsert but
-    leaves stored rows alone — without a quote a later stored row can't be
-    proven stale, and purging on every quote outage would destroy verified data."""
-    asset = Asset(symbol="AAPL", name="Apple", type=AssetType.STOCK, currency="USD")
-    db.add(asset)
-    await db.flush()
-    # A stored row dated after everything the anchorless upsert will keep.
-    db.add(PriceHistory(asset_id=asset.id, date=date.today(), open=1, high=1, low=1, close=500.0, volume=0))
-    await db.commit()
-
-    # Bar dated the server's today is >= the venue-local (NY) date, so the
-    # withhold fires regardless of the hour the test runs at.
-    df = _df_ending(date.today(), [305.0, 290.23, 224.14])
-
-    await _drop_and_persist(db, AssetRef.of(asset), df, _NO_ANCHOR)
-
-    # Today's bar is withheld, so the stored row keeps its close.
-    assert await _stored_closes(db, asset) == [305.0, 290.23, 500.0]
-
-
-# --- _drop_and_persist: purge an orphaned partial a re-sync can't upsert away ---
-
-
-async def test_drop_and_persist_deletes_orphaned_partial(db):
-    """When a bar is dropped, a stale partial persisted past it is purged, so an
-    upsert-only re-sync can't leave σ-Move blank all session."""
-    asset = Asset(symbol="ORPH", name="Orphan", type=AssetType.STOCK, currency="USD")
-    db.add(asset)
-    await db.flush()
-    # A leftover partial at a later date than anything the fetch will keep.
-    db.add(PriceHistory(asset_id=asset.id, date=date(2025, 6, 30), open=1, high=1, low=1, close=999.0, volume=0))
-    await db.commit()
-
-    # Fetched frame's last bar is a forming partial (predecessor == previous_close),
-    # so drop_unsettled removes it; kept ends at an early-January date.
-    df = _df_from_closes([305.0, 290.23, 224.14])
-    anchor = (220.84, 290.23, "REGULAR", None)
-    await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
-
-    assert await _stored_closes(db, asset) == [305.0, 290.23]  # the 2025-06-30 orphan is gone
-
-
-async def test_drop_and_persist_keeps_rows_when_the_frame_is_stale(db):
-    """A frame ending long ago is a truncated provider response, not proof that
-    later stored rows are orphans — so nothing is deleted. Every path into
-    _drop_and_persist fetches *to now*, so this only happens when the provider
-    gave a short answer, and deleting real data on that basis would be worse
-    than leaving a stale row (#627)."""
-    asset = Asset(symbol="KEEP", name="Keep", type=AssetType.STOCK, currency="USD")
-    db.add(asset)
-    await db.flush()
-    db.add(PriceHistory(asset_id=asset.id, date=date(2025, 6, 30), open=1, high=1, low=1, close=500.0, volume=0))
-    await db.commit()
-
-    # Closed, settled bar (matches live price) → drop_unsettled keeps everything,
-    # and the frame is dated 2025-01 → far outside PURGE_FRESHNESS_DAYS.
-    df = _df_from_closes([57.5, 58.04, 59.0])
-    anchor = (58.72, 58.04, "POSTPOST", None)
-    await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
-
-    latest = await PriceRepository(db).get_latest_closes([asset.id])
-    assert latest[asset.id][0] == date(2025, 6, 30)  # untouched
-
-
-async def test_drop_and_persist_purges_orphan_the_provider_stopped_reporting(db):
-    """The #627 regression: an orphan whose date the provider no longer returns.
-
-    Nothing is dropped (the frame never contained that date), so the old
-    `len(kept) < len(df)` gate purged nothing — and heal_unreconciled_prices
-    re-ran this exact path and no-opped identically, forever. A *current* frame
-    is proof enough that a row past its end is an orphan.
-    """
-    asset = Asset(symbol="STUCK", name="Stuck", type=AssetType.STOCK, currency="USD")
-    db.add(asset)
-    await db.flush()
-    orphan = date.today() + timedelta(days=1)  # past anything a fetch can return
-    db.add(PriceHistory(asset_id=asset.id, date=orphan, open=1, high=1, low=1, close=999.0, volume=0))
-    await db.commit()
-
-    # Settled frame ending today: nothing to drop, but authoritative about now.
-    df = _df_ending(date.today(), [57.5, 58.04, 59.0])
-    anchor = (59.0, 58.04, "POSTPOST", None)
-    await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
-
-    latest = await PriceRepository(db).get_latest_closes([asset.id])
-    assert latest[asset.id][0] == date.today()  # the orphan past it is gone
-
-
-async def test_drop_and_persist_current_frame_keeps_its_own_last_bar(db):
-    """The freshness purge must delete strictly *after* the last kept bar — a
-    current frame must never delete the bar it just stored."""
-    asset = Asset(symbol="SELF", name="Self", type=AssetType.STOCK, currency="USD")
-    db.add(asset)
-    await db.flush()
-    today = date.today()
-    db.add(PriceHistory(asset_id=asset.id, date=today, open=1, high=1, low=1, close=59.0, volume=0))
-    await db.commit()
-
-    df = _df_ending(today, [57.5, 58.04, 59.0])
-    anchor = (59.0, 58.04, "POSTPOST", None)
-    await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
-
-    latest = await PriceRepository(db).get_latest_closes([asset.id])
-    assert latest[asset.id][0] == today
-
-
-@pytest.mark.parametrize("market_state", ["PREPRE", "REGULAR"])
-async def test_drop_and_persist_keeps_stored_bar_when_the_frame_has_no_price_for_it(db, market_state):
-    asset = Asset(symbol="NOPRICE", name="No price", type=AssetType.STOCK, currency="USD")
-    db.add(asset)
-    await db.flush()
-    today = date.today()
-    db.add(PriceHistory(asset_id=asset.id, date=today, open=59, high=59, low=59, close=59.0, volume=0))
-    await db.commit()
-
-    df = _df_ending(today, [57.5, 58.04, float("nan")])
-    anchor = (59.0, 58.04, market_state, today)
-    await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
-
-    latest = await PriceRepository(db).get_latest_closes([asset.id])
-    assert latest[asset.id][0] == today
-
-
-@pytest.mark.parametrize(
-    ("market_state", "stored_close", "lagging_close", "survives"),
-    [
-        ("POSTPOST", 59.0, None, True),
-        ("CLOSED", 59.0, 57.0, True),  # the frame's own bar for today is dropped
-        ("REGULAR", 59.0, None, False),  # still forming
-        ("POSTPOST", 57.0, None, False),  # never settled to the quote
-    ],
-)
-async def test_drop_and_persist_keeps_a_stored_settled_bar_the_frame_leaves_out(
-    db, market_state, stored_close, lagging_close, survives
-):
-    asset = Asset(symbol="LEFTOUT", name="Left out", type=AssetType.STOCK, currency="USD")
-    db.add(asset)
-    await db.flush()
-    today = date.today()
-    db.add(PriceHistory(asset_id=asset.id, date=today, open=59, high=59, low=59, close=stored_close, volume=0))
-    await db.commit()
-
-    df = _df_ending(today - timedelta(days=1), [57.5, 58.04])
-    if lagging_close is not None:
-        df = _df_ending(today, [57.5, 58.04, lagging_close])
-    anchor = (59.0, 58.04, market_state, today)
-    await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
-
-    latest = await PriceRepository(db).get_latest_closes([asset.id])
-    assert (latest[asset.id][0] == today) is survives
-
-
-# --- #635: the session date is direct evidence, so it outranks the heuristic --
-
-
-async def test_drop_unsettled_uses_session_date_when_predecessor_does_not_match():
-    """The regression: an interior hole right before today leaves the frame's
-    second-to-last bar unmatched with `previous_close`, which used to early-
-    return and persist a still-forming partial as a completed close."""
-    today = date.today()
-    df = _df_ending(today, [90.0, 100.0, 103.0])
-    kept = drop_unsettled_last_bar(
-        df,
-        price=103.0,
-        previous_close=101.0,  # predecessor 100.0 != 101.0
-        market_state="REGULAR",
-        session_date=today,
-    )
-    assert len(kept) == len(df) - 1
-
-
-async def test_drop_unsettled_drops_a_lagging_bar_dated_the_live_session():
-    """Market closed, bar dated today, Yahoo's daily feed still behind the
-    quote — drop it rather than store a value that reconciles with nothing."""
-    today = date.today()
-    df = _df_ending(today, [90.0, 100.0, 103.0])
-    kept = drop_unsettled_last_bar(
-        df,
-        price=108.0,
-        previous_close=101.0,  # 103 hasn't settled to 108
-        market_state="POSTPOST",
-        session_date=today,
-    )
-    assert len(kept) == len(df) - 1
-
-
-async def test_drop_unsettled_keeps_a_settled_bar_dated_the_live_session():
-    today = date.today()
-    df = _df_ending(today, [90.0, 100.0, 103.0])
-    kept = drop_unsettled_last_bar(
-        df,
-        price=103.0,
-        previous_close=101.0,
-        market_state="POSTPOST",
-        session_date=today,
-    )
-    assert len(kept) == len(df)
 
 
 # --- #635: impossible bars are rejected at the write path --------------------

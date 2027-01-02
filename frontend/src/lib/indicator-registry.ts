@@ -109,7 +109,7 @@ export interface IndicatorDescriptor {
    * Declares this indicator scorable against the session still in progress.
    *
    * Most indicators are not. A snapshot describes the last *settled* daily bar
-   * (`drop_unsettled_last_bar` discards the forming one), so while a venue is
+   * (`drop_unsettled` discards the forming one), so while a venue is
    * open the stored RSI, MACD and RVOL all describe yesterday, and there is no
    * honest way to advance them without today's OHLC. The few that can be
    * advanced hold a settled *baseline* the live quote supplies the other half

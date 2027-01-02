@@ -27,7 +27,7 @@ def _quote_session_date(info: dict) -> str | None:
     Derived from the /v7 quote's epoch ``regularMarketTime`` interpreted in the
     exchange's own timezone. Lets price-sync tell a still-forming current-session
     daily bar from a completed prior one when Yahoo's daily history lags the live
-    session (see ``drop_unsettled_last_bar``). Best-effort: ``None`` when either
+    session (see ``drop_unsettled``). Best-effort: ``None`` when either
     field is absent or unparseable, in which case the sync falls back to its
     close-reconciliation heuristic.
     """

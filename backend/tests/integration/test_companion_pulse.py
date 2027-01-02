@@ -10,11 +10,11 @@ from app.domain import AssetRef
 from app.main import app
 from app.models import Asset, AssetType, PriceHistory
 from app.repositories.group_repo import GroupRepository
+from app.repositories.price_repo import PriceRepository
 from app.services import companion_pulse_service, move_scale_service
 from app.services.companion_pulse_service import CLOSES_WINDOW_DAYS
 from app.services.compute.group import compute_ref_indicators, indicator_history_start
 from app.services.compute.move_scale import MOVE_WINDOWS, move_scale
-from app.services.price_sync import _upsert_prices
 from app.services.quote_service import _reset_asset_list_cache
 from tests.conftest import TestSession
 from tests.helpers import seed_asset_with_prices
@@ -378,7 +378,7 @@ async def test_move_scales_follow_a_price_write(client, db):
         {"open": [500.0], "high": [500.0], "low": [500.0], "close": [500.0], "volume": [1]},
         index=[dates[-20]],
     )
-    await _upsert_prices(db, AssetRef("MSFT", asset.id), frame)
+    await PriceRepository(db).upsert_prices(AssetRef("MSFT", asset.id), frame)
 
     after = (await client.get("/api/move-scales")).json()["MSFT"]["1wk"]
     assert after["quantiles"][-1] > before["quantiles"][-1]

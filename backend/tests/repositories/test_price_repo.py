@@ -57,36 +57,20 @@ async def test_list_by_asset_since(db):
     assert all(p.date >= since for p in result)
 
 
-async def test_delete_prices_after(db):
-    """delete_prices_after removes only rows strictly after the cutoff date."""
+async def test_get_closes_after(db):
+    """Only this asset's bars strictly after the date, oldest first."""
     asset = await _create_asset(db)
+    other = await _create_asset(db, "MSFT")
     await _seed_prices(db, asset.id, n_days=20)
+    await _seed_prices(db, other.id, n_days=20)
     repo = PriceRepository(db)
+    rows = await repo.list_by_asset(asset.id)
+    cutoff = rows[len(rows) // 2].date
 
-    all_rows = await repo.list_by_asset(asset.id)
-    cutoff = all_rows[len(all_rows) // 2].date
-    expected = sum(1 for p in all_rows if p.date > cutoff)
+    after = await repo.get_closes_after(asset.id, cutoff)
 
-    deleted = await repo.delete_prices_after(asset.id, cutoff)
-
-    assert deleted == expected
-    assert deleted > 0  # the split actually left rows past the cutoff to delete
-    remaining = await repo.list_by_asset(asset.id)
-    assert all(p.date <= cutoff for p in remaining)
-
-
-async def test_delete_prices_after_scoped_to_asset(db):
-    """Deletion never touches another asset's rows."""
-    a1 = await _create_asset(db, "AAPL")
-    a2 = await _create_asset(db, "MSFT")
-    await _seed_prices(db, a1.id, n_days=10)
-    await _seed_prices(db, a2.id, n_days=10)
-    repo = PriceRepository(db)
-
-    await repo.delete_prices_after(a1.id, date(1900, 1, 1))  # wipe a1 entirely
-
-    assert await repo.list_by_asset(a1.id) == []
-    assert len(await repo.list_by_asset(a2.id)) > 0
+    assert after == [(p.date, p.close) for p in rows if p.date > cutoff]
+    assert after
 
 
 async def test_list_by_assets_since(db):
@@ -161,7 +145,7 @@ def _bar(close: float, **extra) -> pd.DataFrame:
 
 
 async def test_upsert_empty_frame_writes_nothing(db):
-    assert await PriceRepository(db).upsert_prices(AssetRef("AAPL", 1), pd.DataFrame()) == 0
+    assert await PriceRepository(db).upsert_prices(AssetRef("AAPL", 1), pd.DataFrame()) == []
 
 
 async def test_upsert_overwrites_the_bar_of_the_same_date(db):
