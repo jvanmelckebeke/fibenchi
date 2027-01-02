@@ -64,7 +64,10 @@ async def add_constituents(db: AsyncSession, etf_id: int, asset_ids: list[int]):
         for asset in new_assets:
             if asset.id not in last_dates:
                 logger.info("Syncing prices for new constituent %s", asset.symbol)
-                await sync_asset_prices(db, AssetRef.of(asset), period="5y")
+                try:
+                    await sync_asset_prices(db, AssetRef.of(asset), period="5y")
+                except ValueError:
+                    logger.warning("No prices for new constituent %s", asset.symbol, exc_info=True)
 
     return result
 

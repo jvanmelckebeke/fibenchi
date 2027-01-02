@@ -76,7 +76,8 @@ async def test_get_detail_without_a_stored_bar(client, db, bars, detail):
     today = date.today()
     frame = make_yahoo_df(n_days=1).set_index(daily_date_index(1, start=today))
     mock_prov = MagicMock()
-    mock_prov.fetch_history = AsyncMock(return_value=frame.iloc[:bars])
+    # The provider raises rather than returning an empty frame.
+    mock_prov.fetch_history = AsyncMock(return_value=frame, side_effect=None if bars else ValueError("No data"))
     mock_prov.batch_fetch_quotes = AsyncMock(
         return_value=[
             MagicMock(
@@ -92,6 +93,18 @@ async def test_get_detail_without_a_stored_bar(client, db, bars, detail):
         resp = await client.get("/api/assets/NEWCO/detail")
     assert resp.status_code == 404
     assert resp.json()["detail"] == detail
+
+
+@pytest.mark.parametrize("route", ["prices", "indicators", "detail"])
+async def test_failed_backfill_serves_the_stored_bars(client, db, route):
+    await seed_asset_with_prices(db, symbol="SHORT", n_days=20)
+    mock_prov = MagicMock()
+    mock_prov.fetch_history = AsyncMock(side_effect=ValueError("Yahoo unavailable"))
+    with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
+        resp = await client.get(f"/api/assets/SHORT/{route}?period=1y")
+    assert resp.status_code == 200
+    assert resp.json()
+    mock_prov.fetch_history.assert_awaited()
 
 
 # --- GET /indicators ---
@@ -136,6 +149,16 @@ async def test_refresh_prices(client, db):
         resp = await client.post(f"/api/assets/{asset.symbol}/refresh?period=3mo")
     assert resp.status_code == 200
     assert resp.json() == {"symbol": asset.symbol, "synced": 42}
+
+
+async def test_refresh_without_provider_data_404(client, db):
+    asset = await seed_asset_with_prices(db, n_days=30)
+    mock_prov = MagicMock()
+    mock_prov.fetch_history = AsyncMock(side_effect=ValueError("No data"))
+    with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
+        resp = await client.post(f"/api/assets/{asset.symbol}/refresh?period=3mo")
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == f"No price data available for {asset.symbol}"
 
 
 async def test_refresh_nonexistent_404(client):

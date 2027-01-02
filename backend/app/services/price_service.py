@@ -1,5 +1,6 @@
 """Price and indicator business logic — ensures data, caching, ephemeral fetch."""
 
+import logging
 from datetime import date, datetime, timedelta
 
 import pandas as pd
@@ -17,6 +18,8 @@ from app.services.fundamentals_cache import merge_fundamentals_into_rows
 from app.services.price_providers import get_price_provider
 from app.services.price_sync import sync_asset_prices, sync_asset_prices_range, sync_unstored_asset_prices
 from app.utils import TTLCache
+
+logger = logging.getLogger(__name__)
 
 # In-memory indicator cache: keyed (symbol, period, last price date, price revision)
 _indicator_cache: TTLCache = TTLCache(default_ttl=300, max_size=200)
@@ -78,6 +81,26 @@ async def _fetch_ephemeral(symbol: str, period: str, warmup: bool = False) -> pd
     return df
 
 
+async def _backfill(db: AsyncSession, asset: Asset, prices: list[PriceHistory], start: date) -> list[PriceHistory]:
+    """Sync from ``start`` to today and return the stored prices.
+
+    A provider without data leaves ``prices`` to be served as they are.
+    """
+    earliest_before = prices[0].date
+    try:
+        await sync_asset_prices_range(db, AssetRef.of(asset), start, date.today())
+    except ValueError:
+        # Not cached: the provider raises the same for an outage.
+        logger.warning("Backfill for %s failed; serving stored prices", asset.symbol, exc_info=True)
+        return prices
+    prices = await PriceRepository(db).list_by_asset(asset.id)
+    # If the earliest date didn't move, Yahoo has no data for the gap.
+    # Cache this so future requests skip the fetch.
+    if prices and prices[0].date >= earliest_before:
+        _earliest_date_cache.set_value(asset.id, prices[0].date)
+    return prices
+
+
 async def _ensure_prices(db: AsyncSession, asset: Asset, period: str) -> list[PriceHistory]:
     """Load all prices from DB, fetching from Yahoo if the requested period isn't covered."""
     price_repo = PriceRepository(db)
@@ -96,13 +119,7 @@ async def _ensure_prices(db: AsyncSession, asset: Asset, period: str) -> list[Pr
             raise HTTPException(404, f"No price data available for {asset.symbol}")
     elif prices[0].date > needed_start:
         if not _backfill_already_attempted(asset.id, needed_start):
-            earliest_before = prices[0].date
-            await sync_asset_prices_range(db, AssetRef.of(asset), needed_start, date.today())
-            prices = await price_repo.list_by_asset(asset.id)
-            # If the earliest date didn't move, Yahoo has no data for the gap.
-            # Cache this so future requests skip the fetch.
-            if prices and prices[0].date >= earliest_before:
-                _earliest_date_cache.set_value(asset.id, prices[0].date)
+            prices = await _backfill(db, asset, prices, needed_start)
 
     return prices
 
@@ -123,11 +140,7 @@ async def _ensure_warmup_prices(
 
     if prices and prices[0].date > warmup_start:
         if not _backfill_already_attempted(asset.id, warmup_start):
-            earliest_before = prices[0].date
-            await sync_asset_prices_range(db, AssetRef.of(asset), warmup_start, date.today())
-            prices = await PriceRepository(db).list_by_asset(asset.id)
-            if prices and prices[0].date >= earliest_before:
-                _earliest_date_cache.set_value(asset.id, prices[0].date)
+            prices = await _backfill(db, asset, prices, warmup_start)
 
     return prices
 
@@ -255,5 +268,8 @@ async def get_detail(db: AsyncSession, asset: Asset | None, symbol: str, period:
 
 
 async def refresh_prices(db: AsyncSession, asset: Asset, period: str):
-    count = await sync_asset_prices(db, AssetRef.of(asset), period=period)
+    try:
+        count = await sync_asset_prices(db, AssetRef.of(asset), period=period)
+    except ValueError:
+        raise HTTPException(404, f"No price data available for {asset.symbol}")
     return {"symbol": asset.symbol, "synced": count}
