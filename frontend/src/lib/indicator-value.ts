@@ -106,6 +106,12 @@ export function snapshotFromRow(row: Indicator): IndicatorSummary {
   }
 }
 
+/** The values of the day under the crosshair, as a snapshot. It is history, so
+ * it has no date to be behind by and is resolved without a quote. */
+export function snapshotFromHover(values: Record<string, number>): IndicatorSummary {
+  return { close: null, as_of: null, change_pct: null, bars: null, values }
+}
+
 /** Human explanation for a blanked cell, or null when there is nothing useful
  * to say (the cell is then a mute dash rather than a lying tooltip). */
 export function indicatorWithheldTitle(field: string, reason: WithheldReason): string | null {

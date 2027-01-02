@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { type IndicatorDescriptor } from "@/lib/indicator-registry"
 import { buildIndicatorTimeMap } from "@/lib/chart-utils"
 import { IndicatorValue } from "@/components/indicators/indicator-value"
+import { snapshotFromHover } from "@/lib/indicator-value"
 import { useChartHoverValues, useChartData, useChartLatest } from "./chart-sync-provider"
 import { createSubChart, setSubChartData, type SubChartState } from "./chart-builders"
 import { SubChartLegend } from "./chart-legends"
@@ -102,13 +103,7 @@ export function IndicatorCards({ descriptors, currency, compact }: IndicatorCard
   const { quote, snapshot } = hoverValues
     ? {
         quote: undefined,
-        snapshot: {
-          close: null,
-          as_of: null,
-          change_pct: null,
-          bars: null,
-          values: hoverValues.indicators as Record<string, number>,
-        },
+        snapshot: snapshotFromHover(hoverValues.indicators as Record<string, number>),
       }
     : latest
 

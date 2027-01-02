@@ -145,7 +145,7 @@ The charting layer has four architectural tiers:
 
 2. **`chart-utils.ts`** — Theming: `baseChartOptions(container, height)`, `useChartTheme()` (reactive, watches `MutationObserver` on `<html>` class), `getChartTheme()` (imperative snapshot). `STACK_COLORS` — 10-color palette for pseudo-ETF breakdown charts.
 
-3. **`ChartSyncProvider`** — Per-asset sync group. Charts self-register via `useRegisterChart()`. Syncs visible time range and crosshair position across all registered charts. Exposes `useChartHoverValues()` (for legends) and `useChartData()` (prices + indicators).
+3. **`ChartSyncProvider`** — Per-asset sync group. Charts self-register via `useRegisterChart()`. Syncs visible time range and crosshair position across all registered charts. Exposes `useChartHoverValues()` (for legends), `useChartLatest()` (the quote and the last row's snapshot) and `useChartData()` (prices + indicators).
 
 4. **`CrosshairTimeSyncProvider`** — Opt-in pub/sub layer for synchronizing crosshair time across *multiple independent* `ChartSyncProvider` instances (e.g., expanded rows in pseudo-ETF holdings). Uses refs (not state) to avoid re-renders on every crosshair move.
 

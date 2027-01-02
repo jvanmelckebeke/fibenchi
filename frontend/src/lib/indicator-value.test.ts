@@ -5,6 +5,7 @@ import {
   isAbnormallyBehind,
   resolveIndicatorValue,
   settledSessionTitle,
+  snapshotFromHover,
 } from "./indicator-value"
 import type { IndicatorSummary, Quote } from "@/lib/types"
 
@@ -185,5 +186,19 @@ describe("indicatorWithheldTitle", () => {
 
   it("has nothing to say about a settled field that is simply absent", () => {
     expect(indicatorWithheldTitle("rvol", { kind: "no_data" })).toBeNull()
+  })
+})
+
+describe("snapshotFromHover", () => {
+  it("resolves a hovered day to its stored values, dated to no session", () => {
+    const snapshot = snapshotFromHover({ vnr: 1.56, rvol: 1.2 })
+
+    for (const [field, value] of [
+      ["vnr", 1.56],
+      ["rvol", 1.2],
+    ] as const) {
+      const r = resolveIndicatorValue(field, undefined, snapshot)
+      expect(r).toEqual({ status: "ok", value, source: "settled", behind: null })
+    }
   })
 })
