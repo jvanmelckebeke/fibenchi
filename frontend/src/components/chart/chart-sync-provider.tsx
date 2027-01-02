@@ -36,7 +36,6 @@ interface ChartSyncContextValue {
   hoverValues: LegendValues | null
   /** Latest data values (last price bar + last indicator values). */
   latestValues: LegendValues
-  /** The symbol's live quote, if it has one. */
   quote: Quote | undefined
   /** The last indicator row. With the quote, it resolves the current values. */
   snapshot: IndicatorSummary | undefined

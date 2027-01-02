@@ -1,8 +1,9 @@
 /**
  * How one indicator value reads on screen: text, colour and tooltip.
  *
- * `indicator-value.ts` decides which number a cell is entitled to. Every surface
- * that prints one words it here, so two pages can't show one asset differently.
+ * `indicator-value.ts` decides which number a cell is entitled to. The group
+ * table, asset card, stats panel, indicator cards and sub-chart legend word it
+ * here. The holdings grid and the portfolio board don't.
  */
 
 import { formatPrice } from "@/lib/format"
