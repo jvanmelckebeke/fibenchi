@@ -7,6 +7,7 @@ import { MacdChart } from "@/components/chart/macd-chart"
 import { IndicatorCards } from "@/components/chart/indicator-cards"
 import { getCardDescriptors, isVisibleAt } from "@/lib/indicator-registry"
 import { useAssetDetail, useAnnotations } from "@/lib/queries"
+import { useQuote } from "@/lib/quote-stream"
 import { useSettings } from "@/lib/settings"
 
 const CARD_DESCRIPTORS_ALL = getCardDescriptors()
@@ -48,6 +49,7 @@ export function ExpandedAssetChart({ symbol, currency, compact = false }: Expand
   const indicators = detail?.indicators
   const { data: annotations } = useAnnotations(symbol)
   const isWide = useIsWide()
+  const quote = useQuote(symbol)
 
   const cardDescs = compact ? CARD_DESCRIPTORS_ALL : CARD_DESCRIPTORS_EXCLUSIVE
   const enabledCards = cardDescs.filter((d) =>
@@ -85,7 +87,7 @@ export function ExpandedAssetChart({ symbol, currency, compact = false }: Expand
 
   if (compact) {
     return (
-      <ChartSyncProvider prices={prices} indicators={indicators ?? []}>
+      <ChartSyncProvider prices={prices} indicators={indicators ?? []} quote={quote}>
         <div className="flex flex-col gap-4 lg:flex-row">
           <div className="min-w-0 lg:flex-[4]">
             <CandlestickChart
@@ -106,7 +108,7 @@ export function ExpandedAssetChart({ symbol, currency, compact = false }: Expand
   }
 
   return (
-    <ChartSyncProvider prices={prices} indicators={indicators ?? []}>
+    <ChartSyncProvider prices={prices} indicators={indicators ?? []} quote={quote}>
       <div className="space-y-0">
         <CandlestickChart
           annotations={annotations ?? []}

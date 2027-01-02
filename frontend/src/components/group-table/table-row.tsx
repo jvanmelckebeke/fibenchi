@@ -9,26 +9,14 @@ import { TagBadge } from "@/components/tags/tag-badge"
 import { MarketStatusDot } from "@/components/market-status-dot"
 import { ExpandedAssetChart } from "@/components/chart/expanded-asset-chart"
 import type { Asset, Quote, IndicatorSummary } from "@/lib/api"
-import {
-  formatAssetPriceWithSettings,
-  formatCompactNumber,
-  formatPrice,
-  readableTextColor,
-} from "@/lib/format"
+import { formatAssetPriceWithSettings, formatCompactNumber, readableTextColor } from "@/lib/format"
 import { ChangePct } from "@/components/change-pct"
 import {
   extractMacdValues,
   formatDeltaAnnotation,
   getDescriptorByField,
-  formatIndicatorField,
 } from "@/lib/indicator-registry"
-import { sigmaExDiv } from "@/lib/sigma"
-import {
-  indicatorWithheldTitle,
-  isAbnormallyBehind,
-  resolveIndicatorValue,
-  settledSessionTitle,
-} from "@/lib/indicator-value"
+import { BEHIND_CLASS, indicatorDisplay } from "@/lib/indicator-display"
 import { marketState as marketStateInfo } from "@/lib/market-state"
 import { usePriceFlash } from "@/lib/use-price-flash"
 import { useSettings } from "@/lib/settings"
@@ -293,56 +281,20 @@ export const TableRow = memo(function TableRow({
         // resolver decides what this field is entitled to show and how far
         // behind it is — same call the sort key makes, so the two can't
         // disagree about which number the row is ordered by.
-        const resolved = resolveIndicatorValue(field, quote, indicator)
-        const withheld = resolved.status === "withheld" ? resolved.reason : null
-        const val = resolved.status === "ok" ? resolved.value : null
-        const desc = getDescriptorByField(field)
-        // On an ex-date the σ and the change % beside it disagree by the
-        // dividend, because only one of them counts the cash.
-        const exDiv = field === "vnr" ? sigmaExDiv(resolved, indicator) : null
-        // Route through the shared registry formatter so the table matches the
-        // card/detail rendering (decimals, threshold colours, currency prefix).
-        const formatted =
-          val != null && desc
-            ? formatIndicatorField(
-                field,
-                desc,
-                { ...indicator?.values, [field]: val },
-                asset.currency
-              )
-            : null
-        const behindTitle = desc ? settledSessionTitle(desc.shortLabel, resolved, indicator) : null
+        const display = indicatorDisplay(
+          field,
+          getDescriptorByField(field),
+          quote,
+          indicator,
+          asset.currency
+        )
         return (
           <td key={field} className={`${py} px-3 text-right text-sm tabular-nums`}>
-            {formatted ? (
-              <span
-                className={`${formatted.colorClass} ${
-                  isAbnormallyBehind(resolved)
-                    ? "underline decoration-dotted underline-offset-4 opacity-60"
-                    : ""
-                }`}
-                title={
-                  [
-                    desc?.compactFormat && val != null ? val.toLocaleString() : null,
-                    behindTitle,
-                    exDiv != null
-                      ? `Ex-dividend ${formatPrice(exDiv, asset.currency)} per share. σ-Move scores the total return, so the payout's price drop is not counted as a move; the change % beside it still is a price move.`
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" — ") || undefined
-                }>
-                {formatted.text}
-              </span>
-            ) : (
-              <span
-                className="text-muted-foreground"
-                title={
-                  withheld ? (indicatorWithheldTitle(field, withheld) ?? undefined) : undefined
-                }>
-                &mdash;
-              </span>
-            )}
+            <span
+              className={`${display.colorClass} ${display.behind ? BEHIND_CLASS : ""}`}
+              title={display.title}>
+              {display.text}
+            </span>
           </td>
         )
       })}

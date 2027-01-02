@@ -9,10 +9,11 @@ import {
   type ReactNode,
 } from "react"
 import type { IChartApi } from "lightweight-charts"
-import type { Price, Indicator } from "@/lib/api"
+import type { Price, Indicator, IndicatorSummary, Quote } from "@/lib/api"
 import type { LegendValues } from "./chart-legends"
 import { getAllIndicatorFields } from "@/lib/indicator-registry"
 import { buildIndicatorTimeMap } from "@/lib/chart-utils"
+import { snapshotFromRow } from "@/lib/indicator-value"
 import { useCrosshairTimeSync } from "./crosshair-time-sync"
 
 // ---------------------------------------------------------------------------
@@ -35,6 +36,9 @@ interface ChartSyncContextValue {
   hoverValues: LegendValues | null
   /** Latest data values (last price bar + last indicator values). */
   latestValues: LegendValues
+  quote: Quote | undefined
+  /** The last indicator row. With the quote, it resolves the current values. */
+  snapshot: IndicatorSummary | undefined
   /** Prices array from the provider. */
   prices: Price[]
   /** Indicators array from the provider. */
@@ -50,10 +54,11 @@ const ChartSyncContext = createContext<ChartSyncContextValue | null>(null)
 interface ChartSyncProviderProps {
   prices: Price[]
   indicators: Indicator[]
+  quote?: Quote
   children: ReactNode
 }
 
-export function ChartSyncProvider({ prices, indicators, children }: ChartSyncProviderProps) {
+export function ChartSyncProvider({ prices, indicators, quote, children }: ChartSyncProviderProps) {
   const [hoverValues, setHoverValues] = useState<LegendValues | null>(null)
 
   // Lookup maps for fast crosshair snapping
@@ -170,6 +175,11 @@ export function ChartSyncProvider({ prices, indicators, children }: ChartSyncPro
       indicators: indicatorValues,
     }
   }, [prices, indicators])
+
+  const snapshot = useMemo(() => {
+    const last = indicators.at(-1)
+    return last ? snapshotFromRow(last) : undefined
+  }, [indicators])
 
   // Wire up sync subscriptions between all registered charts
   const wireSync = useCallback(() => {
@@ -321,8 +331,8 @@ export function ChartSyncProvider({ prices, indicators, children }: ChartSyncPro
   )
 
   const value = useMemo<ChartSyncContextValue>(
-    () => ({ register, hoverValues, latestValues, prices, indicators }),
-    [register, hoverValues, latestValues, prices, indicators]
+    () => ({ register, hoverValues, latestValues, quote, snapshot, prices, indicators }),
+    [register, hoverValues, latestValues, quote, snapshot, prices, indicators]
   )
 
   return <ChartSyncContext.Provider value={value}>{children}</ChartSyncContext.Provider>
@@ -354,6 +364,13 @@ export function useChartHoverValues(): {
 } {
   const { hoverValues, latestValues } = useChartSyncContext()
   return { hoverValues, latestValues }
+}
+
+/** What the current (non-hovered) indicator values are resolved from. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useChartLatest(): Pick<ChartSyncContextValue, "quote" | "snapshot"> {
+  const { quote, snapshot } = useChartSyncContext()
+  return { quote, snapshot }
 }
 
 /** Access the prices and indicators data from the provider. */
