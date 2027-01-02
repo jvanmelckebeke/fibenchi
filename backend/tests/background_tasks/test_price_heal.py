@@ -9,12 +9,14 @@ the frontend blanks σ-Move.
 from datetime import date, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pandas as pd
 import pytest
 from sqlalchemy import delete, update
 
 from app.background_tasks import price_heal
 from app.background_tasks.price_heal import MAX_HEALS_PER_RUN, heal_unreconciled_prices
 from app.domain import AssetRef
+from app.domain.session_quote import SessionQuote
 from app.models import PriceHistory
 from app.repositories.price_repo import PriceRepository
 from app.schemas.quote import Quote
@@ -53,7 +55,7 @@ async def test_heal_refreshes_unreconciled_asset(db):
     # Quote two sessions ahead of the stored bar: nothing reconciles.
     provider = _provider_with_quotes([_quote("PRY.MI", close * 0.90, close * 0.95)])
     with (
-        patch("app.background_tasks.price_heal.get_price_provider", return_value=provider),
+        patch("app.services.price_sync.get_price_provider", return_value=provider),
         patch(
             "app.background_tasks.price_heal.sync_asset_prices", new_callable=AsyncMock, return_value=22
         ) as mock_sync,
@@ -61,13 +63,12 @@ async def test_heal_refreshes_unreconciled_asset(db):
         healed = await heal_unreconciled_prices(db)
 
     assert healed == {"PRY.MI": 22}
-    # The heal threads the already-fetched quote anchor into the sync so it
-    # doesn't re-fetch the same quote (#5): (price, previous_close, state, date).
+    # The heal hands the quote it already fetched to the sync.
     mock_sync.assert_awaited_once_with(
         db,
         AssetRef.of(asset),
         period="1mo",
-        anchor=(close * 0.90, close * 0.95, "REGULAR", None),
+        quote=SessionQuote(close * 0.90, close * 0.95, "REGULAR", None),
     )
 
 
@@ -95,7 +96,7 @@ async def test_heal_failure_is_non_fatal_and_rolls_back(db):
         return 22
 
     with (
-        patch("app.background_tasks.price_heal.get_price_provider", return_value=provider),
+        patch("app.services.price_sync.get_price_provider", return_value=provider),
         patch("app.background_tasks.price_heal.sync_asset_prices", side_effect=fake_sync),
         patch.object(db, "rollback", new_callable=AsyncMock) as mock_rollback,
     ):
@@ -122,7 +123,7 @@ async def test_heal_skips_reconciling_assets(db):
         ]
     )
     with (
-        patch("app.background_tasks.price_heal.get_price_provider", return_value=provider),
+        patch("app.services.price_sync.get_price_provider", return_value=provider),
         patch("app.background_tasks.price_heal.sync_asset_prices", new_callable=AsyncMock) as mock_sync,
     ):
         healed = await heal_unreconciled_prices(db)
@@ -137,7 +138,7 @@ async def test_heal_skips_assets_without_stored_bars(db):
 
     provider = _provider_with_quotes([_quote("NEWB", 100.0, 99.0)])
     with (
-        patch("app.background_tasks.price_heal.get_price_provider", return_value=provider),
+        patch("app.services.price_sync.get_price_provider", return_value=provider),
         patch("app.background_tasks.price_heal.sync_asset_prices", new_callable=AsyncMock) as mock_sync,
     ):
         healed = await heal_unreconciled_prices(db)
@@ -152,7 +153,7 @@ async def test_heal_skips_dead_quotes(db):
 
     provider = _provider_with_quotes([_quote("DEAD", None, None)])
     with (
-        patch("app.background_tasks.price_heal.get_price_provider", return_value=provider),
+        patch("app.services.price_sync.get_price_provider", return_value=provider),
         patch("app.background_tasks.price_heal.sync_asset_prices", new_callable=AsyncMock) as mock_sync,
     ):
         healed = await heal_unreconciled_prices(db)
@@ -169,7 +170,7 @@ async def test_heal_cooldown_prevents_hammering(db):
     # Still unreconcilable after the heal (Yahoo keeps serving lagged data).
     provider = _provider_with_quotes([_quote("LAG.MI", close * 0.90, close * 0.95)])
     with (
-        patch("app.background_tasks.price_heal.get_price_provider", return_value=provider),
+        patch("app.services.price_sync.get_price_provider", return_value=provider),
         patch("app.background_tasks.price_heal.sync_asset_prices", new_callable=AsyncMock, return_value=0) as mock_sync,
     ):
         await heal_unreconciled_prices(db)
@@ -189,7 +190,7 @@ async def test_heal_success_does_not_burn_the_cooldown(db):
     fixed_price = close * 0.90
     provider = _provider_with_quotes([_quote("FIXD.MI", fixed_price, close * 0.95)])
 
-    async def repairing_sync(session, ref, period=None, anchor=None):
+    async def repairing_sync(session, ref, period=None, quote=None):
         """Stand in for a sync that genuinely fixes the stored bar."""
         latest = await PriceRepository(session).get_latest_closes([ref.id])
         await session.execute(
@@ -201,7 +202,7 @@ async def test_heal_success_does_not_burn_the_cooldown(db):
         return 1
 
     with (
-        patch("app.background_tasks.price_heal.get_price_provider", return_value=provider),
+        patch("app.services.price_sync.get_price_provider", return_value=provider),
         patch("app.background_tasks.price_heal.sync_asset_prices", side_effect=repairing_sync),
     ):
         await heal_unreconciled_prices(db)
@@ -218,7 +219,7 @@ async def test_heal_error_still_sets_the_cooldown(db):
     provider = _provider_with_quotes([_quote("BOOM.MI", close * 0.90, close * 0.95)])
 
     with (
-        patch("app.background_tasks.price_heal.get_price_provider", return_value=provider),
+        patch("app.services.price_sync.get_price_provider", return_value=provider),
         patch(
             "app.background_tasks.price_heal.sync_asset_prices",
             new_callable=AsyncMock,
@@ -239,7 +240,7 @@ async def test_heal_caps_per_run_and_defers_rest(db):
 
     provider = _provider_with_quotes([_quote(s, c * 0.90, c * 0.95) for s, c in closes.items()])
     with (
-        patch("app.background_tasks.price_heal.get_price_provider", return_value=provider),
+        patch("app.services.price_sync.get_price_provider", return_value=provider),
         patch("app.background_tasks.price_heal.sync_asset_prices", new_callable=AsyncMock, return_value=1) as mock_sync,
     ):
         first = await heal_unreconciled_prices(db)
@@ -298,7 +299,7 @@ class TestDateBasedStaleness:
         quote.session_date = sessions[0].isoformat()
 
         with (
-            patch("app.background_tasks.price_heal.get_price_provider", return_value=_provider_with_quotes([quote])),
+            patch("app.services.price_sync.get_price_provider", return_value=_provider_with_quotes([quote])),
             patch(
                 "app.background_tasks.price_heal.sync_asset_prices", new_callable=AsyncMock, return_value=3
             ) as mock_sync,
@@ -319,7 +320,7 @@ class TestDateBasedStaleness:
         quote.session_date = sessions[0].isoformat()
 
         with (
-            patch("app.background_tasks.price_heal.get_price_provider", return_value=_provider_with_quotes([quote])),
+            patch("app.services.price_sync.get_price_provider", return_value=_provider_with_quotes([quote])),
             patch("app.background_tasks.price_heal.sync_asset_prices", new_callable=AsyncMock) as mock_sync,
         ):
             assert await heal_unreconciled_prices(db) == {}
@@ -336,7 +337,7 @@ class TestDateBasedStaleness:
         quote.session_date = sessions[0].isoformat()
 
         with (
-            patch("app.background_tasks.price_heal.get_price_provider", return_value=_provider_with_quotes([quote])),
+            patch("app.services.price_sync.get_price_provider", return_value=_provider_with_quotes([quote])),
             patch(
                 "app.background_tasks.price_heal.sync_asset_prices", new_callable=AsyncMock, return_value=1
             ) as mock_sync,
@@ -352,7 +353,7 @@ class TestDateBasedStaleness:
 
         with (
             patch(
-                "app.background_tasks.price_heal.get_price_provider",
+                "app.services.price_sync.get_price_provider",
                 return_value=_provider_with_quotes([_quote("PRY.MI", 124.60, 122.45)]),
             ),
             patch("app.background_tasks.price_heal.sync_asset_prices", new_callable=AsyncMock) as mock_sync,
@@ -372,7 +373,7 @@ class TestDateBasedStaleness:
         quote.session_date = sessions[0].isoformat()
 
         with (
-            patch("app.background_tasks.price_heal.get_price_provider", return_value=_provider_with_quotes([quote])),
+            patch("app.services.price_sync.get_price_provider", return_value=_provider_with_quotes([quote])),
             patch(
                 "app.background_tasks.price_heal.sync_asset_prices", new_callable=AsyncMock, return_value=0
             ) as mock_sync,
@@ -382,6 +383,54 @@ class TestDateBasedStaleness:
 
         mock_sync.assert_awaited_once()
         assert "PRY.MI" in price_heal._last_attempt
+
+
+class TestBarsTheRuleCannotJudge:
+    """Nothing says such a bar is wrong, so the heal only refetches it."""
+
+    @staticmethod
+    async def _run(db, symbol: str, bar_date: date, close: float, quote: Quote):
+        """Heal an asset whose only bar is ``bar_date`` with a Yahoo that no
+        longer sends that day. Returns the history fetch and the stored bar."""
+        asset = await seed_asset_with_prices(db, symbol, n_days=0)
+        db.add(PriceHistory(asset_id=asset.id, date=bar_date, open=close, high=close, low=close, close=close, volume=0))
+        await db.commit()
+        provider = _provider_with_quotes([quote])
+        provider.fetch_history = AsyncMock(return_value=pd.DataFrame())
+        with patch("app.services.price_sync.get_price_provider", return_value=provider):
+            await heal_unreconciled_prices(db)
+            await heal_unreconciled_prices(db)
+        latest = await PriceRepository(db).get_latest_closes([asset.id])
+        return provider.fetch_history, latest[asset.id]
+
+    async def test_a_real_session_after_the_quotes_stays(self, db):
+        newest, prior = AssetRef("PRY.MI").venue.recent_sessions(date.today(), 2)
+        quote = _quote("PRY.MI", 124.60, 122.45, state="CLOSED")
+        quote.session_date = prior.isoformat()
+
+        fetch, stored = await self._run(db, "PRY.MI", newest, 130.0, quote)
+
+        fetch.assert_awaited_once()  # the second run is on cooldown
+        assert stored == (newest, 130.0)
+
+    async def test_a_venue_without_a_calendar_is_compared_by_price(self, db):
+        today = date.today()
+        quote = _quote("EURUSD=X", 1.10, 1.09)
+        quote.session_date = today.isoformat()
+
+        fetch, stored = await self._run(db, "EURUSD=X", today - timedelta(days=3), 1.20, quote)
+
+        fetch.assert_awaited_once()
+        assert stored == (today - timedelta(days=3), 1.20)
+
+    async def test_a_close_matching_the_previous_close_is_left_alone(self, db):
+        today = date.today()
+        quote = _quote("EURUSD=X", 1.10, 1.09)
+        quote.session_date = today.isoformat()
+
+        fetch, _ = await self._run(db, "EURUSD=X", today - timedelta(days=3), 1.09, quote)
+
+        fetch.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------

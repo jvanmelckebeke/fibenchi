@@ -6,7 +6,7 @@ Two independent repair loops:
   stored bar is older than the session before the live quote, or whose close
   contradicts that quote, has stored data the frontend will refuse to score
   (``resolveSigma`` in ``frontend/src/lib/sigma.ts`` withholds σ-Move as
-  ``feed_behind``). It happens when ``drop_unsettled_last_bar`` discarded a
+  ``feed_behind``). It happens when ``drop_unsettled`` discarded a
   lagging bar and every scheduled sync since missed the symbol. Rather than
   waiting up to a day for the next scheduled sync, this detects it server-side
   and refreshes just the affected symbols.
@@ -27,13 +27,11 @@ from datetime import date, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain import AssetRef
+from app.domain.session_quote import SessionQuote, contradicts, matches_quote
 from app.repositories.asset_repo import AssetRepository
 from app.repositories.price_repo import PriceRepository
-from app.services.price_providers import get_price_provider
 from app.services.price_sync import (
-    Anchor,
-    _as_date,
-    _reconciles,
+    fetch_session_quotes,
     sync_asset_prices,
     sync_asset_prices_range,
 )
@@ -63,34 +61,20 @@ def _is_behind(ref: AssetRef, bar_date: date, session_date: date | None) -> bool
     return previous is not None and bar_date < previous
 
 
-def _is_stale(
-    ref: AssetRef,
-    stored: tuple[date, float],
-    price: float | None,
-    previous_close: float | None,
-    session_date: date | None,
-) -> bool:
+def _needs_refetch(ref: AssetRef, stored: tuple[date, float], quote: SessionQuote) -> bool:
     """Whether a symbol's latest stored bar needs refetching.
 
-    Two tests, because they answer different questions and each misses what the
-    other catches.
-
-    The date test asks *which session* the bar is. A close comparison cannot:
-    it measures how far the price moved, so a market that barely moved across a
-    missing stretch reads as no gap at all and the heal declines exactly when it
-    is needed. `Venue.previous_session` answers exactly, holidays included.
-
-    The price test asks whether the bar is *right*. A bar dated correctly can
-    still hold a partial close that was persisted mid-session, which no date
-    tells you.
-
-    Both fail safe: with no session date or no venue calendar the price test is
-    in sole charge, as it was before the date test existed.
+    Three tests. The quote or the calendar contradicts the bar, by the rule the
+    store deletes on. The bar predates the session before the quote's: a close
+    comparison can't see that, since a flat market reads as no gap. Or the rule
+    can't judge the bar and its close matches neither number of the quote. That
+    last one only refetches, the store deletes nothing there.
     """
     bar_date, bar_close = stored
-    if _is_behind(ref, bar_date, session_date):
+    verdict = contradicts(quote, ref, bar_date, bar_close)
+    if verdict or _is_behind(ref, bar_date, quote.session_date):
         return True
-    return not (_reconciles(bar_close, price) or _reconciles(bar_close, previous_close))
+    return verdict is None and not matches_quote(quote, bar_close)
 
 
 async def heal_unreconciled_prices(db: AsyncSession) -> dict[str, int]:
@@ -106,43 +90,37 @@ async def heal_unreconciled_prices(db: AsyncSession) -> dict[str, int]:
     by_symbol = {a.symbol: AssetRef.of(a) for a in assets}
 
     latest = await PriceRepository(db).get_latest_closes([r.id for r in by_symbol.values()])
-    quotes = await get_price_provider().batch_fetch_quotes(list(by_symbol))
+    quotes = await fetch_session_quotes(list(by_symbol))
 
-    # Carry each stale symbol's reconciliation anchor so the per-symbol refresh
-    # below can reuse the quote we already fetched instead of round-tripping to
-    # Yahoo again for the same (price, previous_close, market_state) data.
-    stale: list[tuple[str, Anchor]] = []
-    for q in quotes:
-        sym = q.symbol
+    # Keep each stale symbol's quote so the refresh below can reuse it.
+    stale: list[tuple[str, SessionQuote]] = []
+    for sym, quote in quotes.items():
         ref = by_symbol.get(sym)
         if ref is None:
             continue
         stored = latest.get(ref.id)
         if stored is None:  # no bars yet — initial fill is the sync's job
             continue
-        price, previous_close = q.price, q.previous_close
-        if price is None and previous_close is None:  # dead quote, nothing to anchor on
+        if quote.price is None and quote.previous_close is None:  # dead quote
             continue
-        session_date = _as_date(q.session_date)
-        if not _is_stale(ref, stored, price, previous_close, session_date):
+        if not _needs_refetch(ref, stored, quote):
             continue
         logger.info(
             "%s: stored bar %s (close %s) is stale against the %s quote (price %s, previous_close %s)",
             sym,
             stored[0],
             stored[1],
-            session_date,
-            price,
-            previous_close,
+            quote.session_date,
+            quote.price,
+            quote.previous_close,
         )
-        anchor = Anchor(price, previous_close, q.market_state, session_date)
-        stale.append((sym, anchor))
+        stale.append((sym, quote))
 
     if not stale:
         return {}
 
     now = time.monotonic()
-    due = [(s, a) for (s, a) in stale if (t := _last_attempt.get(s)) is None or now - t >= HEAL_COOLDOWN_SECONDS]
+    due = [(s, q) for (s, q) in stale if (t := _last_attempt.get(s)) is None or now - t >= HEAL_COOLDOWN_SECONDS]
     skipped_cooldown = len(stale) - len(due)
     deferred = due[MAX_HEALS_PER_RUN:]
     due = due[:MAX_HEALS_PER_RUN]
@@ -156,10 +134,10 @@ async def heal_unreconciled_prices(db: AsyncSession) -> dict[str, int]:
         )
 
     healed: dict[str, int] = {}
-    for sym, anchor in due:
+    for sym, quote in due:
         ref = by_symbol[sym]
         try:
-            healed[sym] = await sync_asset_prices(db, ref, period="1mo", anchor=anchor)
+            healed[sym] = await sync_asset_prices(db, ref, period="1mo", quote=quote)
         except Exception:
             _last_attempt[sym] = now  # back off on a failing symbol too
             logger.warning("Price heal for %s failed", sym, exc_info=True)
@@ -172,9 +150,8 @@ async def heal_unreconciled_prices(db: AsyncSession) -> dict[str, int]:
         # should not lock the symbol out for 30 minutes if it breaks again, and
         # a heal that structurally *cannot* work would otherwise buy the lockout
         # every time while changing nothing.
-        price, previous_close, _, session_date = anchor
         stored = (await PriceRepository(db).get_latest_closes([ref.id])).get(ref.id)
-        if stored is None or _is_stale(ref, stored, price, previous_close, session_date):
+        if stored is None or _needs_refetch(ref, stored, quote):
             _last_attempt[sym] = now
             logger.info(
                 "%s: still stale after heal — backing off %d min",

@@ -31,8 +31,8 @@ from __future__ import annotations
 import pathlib
 from dataclasses import dataclass
 
+from app.domain.session_quote import SESSION_MATCH_TOL
 from app.services.compute.indicators import VNR_MAX_SESSIONS_BEHIND, VNR_WARMUP_SESSIONS
-from app.services.price_sync import SESSION_MATCH_TOL
 
 
 @dataclass(frozen=True)
@@ -48,7 +48,7 @@ SHARED = [
     Constant(
         name="SESSION_MATCH_TOL",
         value=SESSION_MATCH_TOL,
-        source="app/services/price_sync.py",
+        source="app/domain/session_quote.py",
         doc=(
             "Fractional tolerance for corroborating a session identity from prices.\n"
             "\n"

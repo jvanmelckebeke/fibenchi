@@ -186,3 +186,35 @@ def make_model_asset(**overrides) -> Asset:
     )
     defaults.update(overrides)
     return Asset(**defaults)
+
+
+def df_from_closes(closes):
+    """OHLCV DataFrame with the given trailing close sequence (bdate index)."""
+    n = len(closes)
+    dates = pd.bdate_range("2025-01-02", periods=n)
+    return pd.DataFrame(
+        {
+            "open": closes,
+            "high": [c + 1 for c in closes],
+            "low": [c - 1 for c in closes],
+            "close": closes,
+            "volume": [1_000_000] * n,
+        },
+        index=dates,
+    )
+
+
+def df_ending(end, closes):
+    """OHLCV frame whose last bar is dated ``end`` (consecutive calendar days)."""
+    n = len(closes)
+    dates = pd.DatetimeIndex([pd.Timestamp(end) - pd.Timedelta(days=n - 1 - i) for i in range(n)])
+    return pd.DataFrame(
+        {
+            "open": closes,
+            "high": [c + 1 for c in closes],
+            "low": [c - 1 for c in closes],
+            "close": closes,
+            "volume": [1_000_000] * n,
+        },
+        index=dates,
+    )

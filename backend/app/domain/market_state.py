@@ -29,7 +29,7 @@ class MarketStateInfo:
     # night — polling fast there only burns API calls.
     active: bool
     # The current session's daily bar is still building, so the trailing bar
-    # Yahoo returns is a live partial (see drop_unsettled_last_bar).
+    # Yahoo returns is a live partial (see session_quote.drop_unsettled).
     session_forming: bool
 
 

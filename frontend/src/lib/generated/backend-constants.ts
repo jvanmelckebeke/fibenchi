@@ -19,7 +19,7 @@
  * here means the heal and the display disagree about which bars are
  * usable, and σ stays blank on symbols the heal reports as repaired.
  *
- * @see backend/app/services/price_sync.py
+ * @see backend/app/domain/session_quote.py
  */
 export const SESSION_MATCH_TOL = 0.005
 

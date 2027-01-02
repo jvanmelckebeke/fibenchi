@@ -39,7 +39,8 @@ from app.domain import AssetRef
 from app.repositories.asset_repo import AssetRepository
 from app.repositories.price_repo import PriceRepository
 from app.services.price_providers import get_price_provider
-from app.services.price_sync import _NO_ANCHOR, _drop_and_persist, _quote_anchors
+from app.services.price_store import store_frame
+from app.services.price_sync import fetch_session_quotes
 from app.services.yahoo.normalize import SPLIT_STEP_FACTOR
 from app.services.yahoo.normalize.splits import SPLIT_COLUMN
 
@@ -200,7 +201,7 @@ async def heal_split_discontinuities(db: AsyncSession) -> dict[str, int]:
             # Fetched here rather than through ``sync_asset_prices`` because the
             # reconciliation below needs the frame itself, and fetching the same
             # history twice to see it would be absurd. Persistence is the same
-            # ``_drop_and_persist`` every other sync path uses.
+            # ``store_frame`` every other sync path uses.
             oldest = await repo.get_oldest_date(ref.id)
             if oldest is None:
                 continue
@@ -209,8 +210,8 @@ async def heal_split_discontinuities(db: AsyncSession) -> dict[str, int]:
                 start=oldest,
                 last=date.today(),
             )
-            anchor = (await _quote_anchors(provider, [ref])).get(ref, _NO_ANCHOR)
-            count = await _drop_and_persist(db, ref, df, anchor)
+            quote = (await fetch_session_quotes([ref])).get(ref)
+            count = await store_frame(db, ref, df, quote)
         except Exception:
             logger.warning("%s: full-history re-fetch failed", ref, exc_info=True)
             await db.rollback()

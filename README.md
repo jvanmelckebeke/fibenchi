@@ -115,7 +115,8 @@ fibenchi/
 │       ├── services/
 │       │   ├── compute/       # Indicator math, group batching, portfolio/pseudo-ETF perf
 │       │   ├── yahoo/         # Yahoo Finance integration
-│       │   ├── price_sync.py  # Price upsert logic
+│       │   ├── price_store.py # Writes fetched prices, deletes contradicted bars
+│       │   ├── price_sync.py  # Fetches prices for one asset or all of them
 │       │   └── price_service.py  # Price fetch orchestration
 │       └── main.py            # App entrypoint, scheduler, SPA serving
 ├── frontend/
