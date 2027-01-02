@@ -155,12 +155,35 @@ async def test_get_prices_at_dates(db):
     assert (asset.id, prices[-1].date) in result
 
 
-async def test_upsert_prices_mocked(db):
-    """upsert_prices uses pg_insert which is PostgreSQL-only, so we verify the
-    empty-DataFrame shortcut works and mock the rest."""
+def _bar(close: float, **extra) -> pd.DataFrame:
+    data = {"open": close, "high": close + 1, "low": close - 1, "close": close, "volume": 1000, **extra}
+    return pd.DataFrame(data, index=[date.today()])
+
+
+async def test_upsert_empty_frame_writes_nothing(db):
+    assert await PriceRepository(db).upsert_prices(AssetRef("AAPL", 1), pd.DataFrame()) == 0
+
+
+async def test_upsert_overwrites_the_bar_of_the_same_date(db):
+    asset = await _create_asset(db)
     repo = PriceRepository(db)
-    count = await repo.upsert_prices(AssetRef("AAPL", 1), pd.DataFrame())
-    assert count == 0
+
+    await repo.upsert_prices(AssetRef.of(asset), _bar(100.0))
+    await repo.upsert_prices(AssetRef.of(asset), _bar(105.0))
+
+    assert [p.close for p in await repo.list_by_asset(asset.id)] == [105.0]
+
+
+async def test_upsert_without_dividends_keeps_the_stored_one(db):
+    asset = await _create_asset(db)
+    repo = PriceRepository(db)
+
+    await repo.upsert_prices(AssetRef.of(asset), _bar(100.0, dividends=0.62))
+    await repo.upsert_prices(AssetRef.of(asset), _bar(105.0))
+
+    (stored,) = await repo.list_by_asset(asset.id)
+    await db.refresh(stored)
+    assert (stored.close, stored.dividend) == (105.0, 0.62)
 
 
 async def test_build_price_rows_logs_nan_skips(caplog):
