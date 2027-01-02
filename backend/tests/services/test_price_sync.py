@@ -20,6 +20,7 @@ from app.services.price_sync import (
     sync_asset_prices_range,
 )
 from app.services.yahoo import yahoo_client
+from tests.helpers import df_ending, df_from_closes
 from tests.services.yahoo_fakes import RecordedSession, edited_chart
 
 pytestmark = pytest.mark.asyncio(loop_scope="function")
@@ -34,22 +35,6 @@ def _make_df(n=10, base_price=100.0):
             "high": [base_price + 1] * n,
             "low": [base_price - 1] * n,
             "close": [base_price + 0.5] * n,
-            "volume": [1_000_000] * n,
-        },
-        index=dates,
-    )
-
-
-def _df_from_closes(closes):
-    """OHLCV DataFrame with the given trailing close sequence (bdate index)."""
-    n = len(closes)
-    dates = pd.bdate_range("2025-01-02", periods=n)
-    return pd.DataFrame(
-        {
-            "open": closes,
-            "high": [c + 1 for c in closes],
-            "low": [c - 1 for c in closes],
-            "close": closes,
             "volume": [1_000_000] * n,
         },
         index=dates,
@@ -141,7 +126,7 @@ async def test_sync_range_to_today_drops_unsettled_bar(db):
     await db.flush()
 
     # Last close is today's live partial; its predecessor equals previous_close.
-    df = _df_from_closes([60.0, 64.44, 63.10])
+    df = df_from_closes([60.0, 64.44, 63.10])
     quotes = [Quote(**{"symbol": "MT.AS", "price": 64.28, "previous_close": 64.44, "market_state": "REGULAR"})]
     mock_prov = _mock_provider(fetch_history=df, batch_fetch_quotes=quotes)
 
@@ -162,7 +147,7 @@ async def test_sync_range_to_today_without_quote_stores_settled_bars(db):
     db.add(asset)
     await db.flush()
 
-    df = _df_from_closes([60.0, 64.44, 63.10])
+    df = df_from_closes([60.0, 64.44, 63.10])
     mock_prov = _mock_provider(fetch_history=df, batch_fetch_quotes=[])
 
     with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
@@ -179,7 +164,7 @@ async def test_sync_range_ending_yesterday_keeps_the_stored_bar_of_today(db):
     db.add(PriceHistory(asset_id=asset.id, date=date.today(), open=1, high=1, low=1, close=103.0, volume=0))
     await db.commit()
 
-    df = _df_ending(date.today() - timedelta(days=1), [100.0, 101.0, 102.0])
+    df = df_ending(date.today() - timedelta(days=1), [100.0, 101.0, 102.0])
     quotes = [Quote(symbol="RNG", price=103.0, previous_close=102.0, market_state="CLOSED")]
     mock_prov = _mock_provider(fetch_history=df, batch_fetch_quotes=quotes)
 
@@ -356,7 +341,7 @@ async def test_sync_all_drops_unsettled_bar(db):
     await db.commit()
 
     # 3 bars; last (224.14) is today's partial, predecessor (290.23) == prev close.
-    mock_data = {"IBM": _df_from_closes([305.0, 290.23, 224.14])}
+    mock_data = {"IBM": df_from_closes([305.0, 290.23, 224.14])}
     quotes = [Quote(**{"symbol": "IBM", "price": 220.84, "previous_close": 290.23, "market_state": "REGULAR"})]
     mock_prov = _mock_provider(batch_fetch_history=mock_data, batch_fetch_quotes=quotes)
 
@@ -373,7 +358,7 @@ async def test_sync_all_keeps_settled_bar(db):
     await db.commit()
 
     # Market closed (POSTPOST), last bar within tolerance of the settled close.
-    mock_data = {"MT.AS": _df_from_closes([57.5, 58.04, 59.0])}
+    mock_data = {"MT.AS": df_from_closes([57.5, 58.04, 59.0])}
     quotes = [Quote(**{"symbol": "MT.AS", "price": 58.72, "previous_close": 58.04, "market_state": "POSTPOST"})]
     mock_prov = _mock_provider(batch_fetch_history=mock_data, batch_fetch_quotes=quotes)
 
@@ -383,23 +368,7 @@ async def test_sync_all_keeps_settled_bar(db):
     assert await _stored_closes(db, a1) == [57.5, 58.04, 59.0]  # nothing dropped
 
 
-def _df_ending(end, closes):
-    """OHLCV frame whose last bar is dated ``end`` (consecutive calendar days)."""
-    n = len(closes)
-    dates = pd.DatetimeIndex([pd.Timestamp(end) - pd.Timedelta(days=n - 1 - i) for i in range(n)])
-    return pd.DataFrame(
-        {
-            "open": closes,
-            "high": [c + 1 for c in closes],
-            "low": [c - 1 for c in closes],
-            "close": closes,
-            "volume": [1_000_000] * n,
-        },
-        index=dates,
-    )
-
-
-# --- #635: impossible bars are rejected at the write path --------------------
+# --- impossible bars are rejected at the write path --------------------
 
 
 def _bar(o, h, low, c, vol=1000):
