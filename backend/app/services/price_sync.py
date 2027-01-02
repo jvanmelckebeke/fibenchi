@@ -87,9 +87,13 @@ async def sync_unstored_asset_prices(db: AsyncSession, ref: AssetRef, period: st
     """``sync_asset_prices`` for an asset with no stored bar.
 
     ``None`` when all Yahoo has is the first session's bar and it was withheld
-    as unsettled, so the caller can tell that from a symbol without data.
+    as unsettled, so the caller can tell that from a symbol without data, which
+    is ``0``.
     """
-    df = await get_price_provider().fetch_history(ref, period=period)
+    try:
+        df = await get_price_provider().fetch_history(ref, period=period)
+    except ValueError:
+        return 0
     quote = (await fetch_session_quotes([ref])).get(ref)
     count = await store_frame(db, ref, df, quote)
     if len(df) == 1 and drop_unsettled(df, ref, quote).empty:

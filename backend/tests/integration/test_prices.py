@@ -76,7 +76,8 @@ async def test_get_detail_without_a_stored_bar(client, db, bars, detail):
     today = date.today()
     frame = make_yahoo_df(n_days=1).set_index(daily_date_index(1, start=today))
     mock_prov = MagicMock()
-    mock_prov.fetch_history = AsyncMock(return_value=frame.iloc[:bars])
+    # The provider raises rather than returning an empty frame.
+    mock_prov.fetch_history = AsyncMock(return_value=frame, side_effect=None if bars else ValueError("No data"))
     mock_prov.batch_fetch_quotes = AsyncMock(
         return_value=[
             MagicMock(

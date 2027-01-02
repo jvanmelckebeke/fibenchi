@@ -20,7 +20,7 @@ CI fails if the checked-in copy no longer matches its source.
 
 Same contract as the other exporters in this directory, one destination
 further: those artifacts leave the repo for the companion app, this one is
-consumed in-tree by ``frontend/src/lib/sigma.ts``.
+consumed in-tree by the web frontend.
 
     python -m scripts.export_shared_constants
     # -> frontend/src/lib/generated/backend-constants.ts
