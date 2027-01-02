@@ -83,9 +83,28 @@ def test_drop_unsettled_logs_closed_market_lag(caplog):
 
 
 def test_drop_unsettled_short_frame_kept():
-    """A single-row frame has no predecessor to reconcile — unchanged."""
+    """Without a session date, a single bar has no predecessor to place it by."""
     df = df_from_closes([100.0])
     assert len(_drop(df, 120.0, 100.0, "REGULAR")) == 1
+
+
+@pytest.mark.parametrize(
+    "price,state,kept",
+    [
+        (100.0, "REGULAR", 0),  # session open: forming
+        (120.0, "POSTPOST", 0),  # closed, bar not settled to the quote
+        (100.0, "POSTPOST", 1),  # closed and settled
+    ],
+)
+def test_drop_unsettled_single_bar_on_session_date(price, state, kept):
+    """A symbol's first trading day: the session date places the only bar."""
+    df = df_from_closes([100.0])
+    session_date = df.index[-1].date()
+    assert len(_drop(df, price, 90.0, state, session_date=session_date)) == kept
+
+
+def test_drop_unsettled_empty_frame():
+    assert _drop(pd.DataFrame(), 100.0, 90.0, "REGULAR", session_date=date(2025, 1, 6)).empty
 
 
 # --- drop_unsettled: session-date guard (mid-session Yahoo lag) ---

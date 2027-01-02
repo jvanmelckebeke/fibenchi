@@ -17,9 +17,9 @@ every write and delete.
 A forming bar is kept out of the table: `drop_unsettled` takes the frame's last bar off
 when it belongs to the current session and that session is still open, or has
 closed but the bar's close is more than 0.5% (`SESSION_MATCH_TOL`) off the live
-price. Without a quote it takes off a last bar dated on or after the venue's
-local date. A frame with a single bar is written as it is, even when that bar
-is still forming, unless the quote, its price or its previous close is missing.
+price. Without a quote, or without its price or previous close, it takes off a
+last bar dated on or after the venue's local date. A quote without a session date places the last bar by the one before
+it, so a frame with a single bar is then written as it is.
 The repository then skips bars with a missing price or an impossible shape.
 
 ## When a stored bar goes

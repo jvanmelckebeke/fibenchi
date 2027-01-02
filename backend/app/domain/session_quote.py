@@ -119,7 +119,7 @@ def drop_unsettled(df: pd.DataFrame, ref: AssetRef, quote: SessionQuote | None) 
     """
     if quote is None or quote.price is None or quote.previous_close is None:
         return _drop_unquoted(df, ref)
-    if len(df) < 2:
+    if df.empty:
         return df
 
     price, previous_close, market_state, session_date = quote
@@ -130,7 +130,7 @@ def drop_unsettled(df: pd.DataFrame, ref: AssetRef, quote: SessionQuote | None) 
     if session_date is not None and isinstance(last_date, date):
         if last_date < session_date:
             return df
-    elif not _reconciles(float(df.iloc[-2]["close"]), previous_close):
+    elif len(df) < 2 or not _reconciles(float(df.iloc[-2]["close"]), previous_close):
         return df
 
     # An open session's bar is always a live partial — drop it even though it
