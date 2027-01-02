@@ -191,7 +191,7 @@ files, not a target for new code.
 
 ## Testing
 
-Backend tests use **SQLite in-memory** (`sqlite+aiosqlite:///:memory:`) — no database service needed. The `conftest.py` overrides `get_db()` with a test session. Note: SQLite doesn't support `pg_insert` (PostgreSQL-specific `ON CONFLICT`), so tests that exercise upsert logic mock `_upsert_prices` instead.
+Backend tests use **SQLite in-memory** (`sqlite+aiosqlite:///:memory:`) — no database service needed. The `conftest.py` overrides `get_db()` with a test session. Note: SQLite runs a `pg_insert` upsert when `on_conflict_do_update` names its key columns with `index_elements`, so price tests write for real. Don't mock `_upsert_prices`.
 
 Tests seed ~500 days of price data to avoid triggering Yahoo Finance sync (the backend auto-fetches if stored data is insufficient).
 
