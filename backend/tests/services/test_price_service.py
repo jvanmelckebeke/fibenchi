@@ -91,7 +91,7 @@ async def test_fetch_ephemeral_raises_404_on_error():
 
 
 @patch("app.services.price_service.PriceRepository")
-@patch("app.services.price_service.sync_asset_prices", new_callable=AsyncMock)
+@patch("app.services.price_service.sync_unstored_asset_prices", new_callable=AsyncMock)
 async def test_ensure_prices_syncs_when_empty(mock_sync, MockPriceRepo):
     """When no prices exist in DB, _ensure_prices triggers a sync."""
     db = AsyncMock()

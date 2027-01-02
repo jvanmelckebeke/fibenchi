@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants import PERIOD_DAYS, WARMUP_DAYS
-from app.domain import AssetRef
+from app.domain import FIRST_SESSION_UNSETTLED, AssetRef
 from app.models import Asset, PriceHistory
 from app.repositories.price_repo import PriceRepository, price_revisions
 from app.schemas.price import AssetDetailResponse, IndicatorResponse, PriceResponse
@@ -15,7 +15,7 @@ from app.services.compute.indicators import INDICATOR_REGISTRY, compute_indicato
 from app.services.compute.utils import prices_to_df
 from app.services.fundamentals_cache import merge_fundamentals_into_rows
 from app.services.price_providers import get_price_provider
-from app.services.price_sync import sync_asset_prices, sync_asset_prices_range
+from app.services.price_sync import sync_asset_prices, sync_asset_prices_range, sync_unstored_asset_prices
 from app.utils import TTLCache
 
 # In-memory indicator cache: keyed (symbol, period, last price date, price revision)
@@ -86,7 +86,9 @@ async def _ensure_prices(db: AsyncSession, asset: Asset, period: str) -> list[Pr
     needed_start = _display_start(period)
 
     if not prices:
-        count = await sync_asset_prices(db, AssetRef.of(asset), period=period)
+        count = await sync_unstored_asset_prices(db, AssetRef.of(asset), period)
+        if count is None:
+            raise HTTPException(404, FIRST_SESSION_UNSETTLED)
         if count == 0:
             raise HTTPException(404, f"No price data available for {asset.symbol}")
         prices = await price_repo.list_by_asset(asset.id)

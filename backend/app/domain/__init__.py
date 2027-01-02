@@ -6,5 +6,6 @@ on this layer.
 from app.domain.assetref import AssetRef
 from app.domain.instrument import AssetKind, Instrument, UnitKind
 from app.domain.phases import Phase, Session
+from app.domain.session_quote import FIRST_SESSION_UNSETTLED
 
-__all__ = ["AssetKind", "AssetRef", "Instrument", "Phase", "Session", "UnitKind"]
+__all__ = ["AssetKind", "AssetRef", "FIRST_SESSION_UNSETTLED", "Instrument", "Phase", "Session", "UnitKind"]

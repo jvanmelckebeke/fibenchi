@@ -28,6 +28,10 @@ logger = logging.getLogger(__name__)
 SESSION_MATCH_TOL = 0.005  # 0.5%
 
 
+# Reflected into the frontend like SESSION_MATCH_TOL.
+FIRST_SESSION_UNSETTLED = "The first session hasn't settled yet"
+
+
 class SessionQuote(NamedTuple):
     """What the live quote says about a symbol's current session."""
 

@@ -8,6 +8,15 @@
 // matching change on the Python side cannot merge.
 
 /**
+ * The 404 detail for a tracked symbol whose first bar isn't final yet.
+ *
+ * Shared because the frontend tells this 404 apart from the others by it.
+ *
+ * @see backend/app/domain/session_quote.py
+ */
+export const FIRST_SESSION_UNSETTLED = "The first session hasn't settled yet"
+
+/**
  * Fractional tolerance for corroborating a session identity from prices.
  *
  * Not the primary test — both sides carry explicit session

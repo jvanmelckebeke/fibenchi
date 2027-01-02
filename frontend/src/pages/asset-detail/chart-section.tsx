@@ -6,6 +6,7 @@ import { useIntraday, useIntradaySubscription, useQuote } from "@/lib/quote-stre
 import type { AssetWindow } from "@/lib/asset-window"
 import type { Placement } from "@/lib/indicator-registry"
 import type { AssetType } from "@/lib/api"
+import { FIRST_SESSION_UNSETTLED } from "@/lib/generated/backend-constants"
 import type { ChartMode } from "./header"
 
 export function ChartSection({
@@ -80,6 +81,7 @@ function HistoricalChartSection({
     windowEmpty,
     isLoading: detailLoading,
     isFetching: detailFetching,
+    error,
   } = useAssetWindow(symbol, assetWindow)
   const { data: annotations } = useAnnotations(symbol)
   const quote = useQuote(symbol.toUpperCase())
@@ -91,9 +93,11 @@ function HistoricalChartSection({
   if (!prices?.length) {
     return (
       <div className="flex h-[520px] items-center justify-center text-muted-foreground">
-        {windowEmpty
-          ? "No data in this window — try a wider range."
-          : "No price data. Click Refresh to fetch."}
+        {error?.message.includes(FIRST_SESSION_UNSETTLED)
+          ? `${FIRST_SESSION_UNSETTLED}.`
+          : windowEmpty
+            ? "No data in this window — try a wider range."
+            : "No price data. Click Refresh to fetch."}
       </div>
     )
   }
