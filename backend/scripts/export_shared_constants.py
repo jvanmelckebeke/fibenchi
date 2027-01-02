@@ -1,6 +1,6 @@
 """Emit the constants the web frontend must agree with the backend about.
 
-Two numbers cross the Python/TypeScript boundary and have to match, because
+Some values cross the Python/TypeScript boundary and have to match, because
 each side acts on the *other* side's behalf:
 
   - ``SESSION_MATCH_TOL`` — the backend's heal loop refetches a symbol when its
@@ -28,23 +28,34 @@ consumed in-tree by ``frontend/src/lib/sigma.ts``.
 
 from __future__ import annotations
 
+import json
 import pathlib
 from dataclasses import dataclass
 
-from app.domain.session_quote import SESSION_MATCH_TOL
+from app.domain.session_quote import FIRST_SESSION_UNSETTLED, SESSION_MATCH_TOL
 from app.services.compute.indicators import VNR_MAX_SESSIONS_BEHIND, VNR_WARMUP_SESSIONS
 
 
 @dataclass(frozen=True)
 class Constant:
     name: str
-    value: float | int
+    value: float | int | str
     source: str
     """Where the Python value is defined — the pointer a reader follows back."""
     doc: str
 
 
 SHARED = [
+    Constant(
+        name="FIRST_SESSION_UNSETTLED",
+        value=FIRST_SESSION_UNSETTLED,
+        source="app/domain/session_quote.py",
+        doc=(
+            "The 404 detail for a tracked symbol whose first bar isn't final yet.\n"
+            "\n"
+            "Shared because the frontend tells this 404 apart from the others by it."
+        ),
+    ),
     Constant(
         name="SESSION_MATCH_TOL",
         value=SESSION_MATCH_TOL,
@@ -121,12 +132,16 @@ def _ts_number(value: float | int) -> str:
     return text
 
 
+def _ts_literal(value: float | int | str) -> str:
+    return json.dumps(value) if isinstance(value, str) else _ts_number(value)
+
+
 def _render(constants: list[Constant]) -> str:
     blocks = [HEADER]
     for c in constants:
         doc = "\n".join(f" * {line}".rstrip() for line in c.doc.splitlines())
         blocks.append(
-            f"/**\n{doc}\n *\n * @see backend/{c.source}\n */\nexport const {c.name} = {_ts_number(c.value)}\n"
+            f"/**\n{doc}\n *\n * @see backend/{c.source}\n */\nexport const {c.name} = {_ts_literal(c.value)}\n"
         )
     return "\n".join(blocks)
 

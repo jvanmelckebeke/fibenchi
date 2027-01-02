@@ -22,6 +22,10 @@ last bar dated on or after the venue's local date. A quote without a session dat
 it, so a frame with a single bar is then written as it is.
 The repository then skips bars with a missing price or an impossible shape.
 
+While the only bar Yahoo has for a tracked symbol is taken off this way, nothing
+is stored for it. Its prices, indicators and detail requests then answer 404 with
+`FIRST_SESSION_UNSETTLED`, which the asset page shows.
+
 ## When a stored bar goes
 
 An upsert can't remove a bar it didn't receive. So after writing,

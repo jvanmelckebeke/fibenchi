@@ -7,7 +7,7 @@ import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain import AssetRef
-from app.domain.session_quote import SessionQuote
+from app.domain.session_quote import SessionQuote, drop_unsettled
 from app.repositories.asset_repo import AssetRepository
 from app.services.price_providers import get_price_provider
 from app.services.price_store import store_frame
@@ -81,6 +81,20 @@ async def sync_asset_prices(
     if quote is None:
         quote = (await fetch_session_quotes([ref])).get(ref)
     return await store_frame(db, ref, df, quote)
+
+
+async def sync_unstored_asset_prices(db: AsyncSession, ref: AssetRef, period: str) -> int | None:
+    """``sync_asset_prices`` for an asset with no stored bar.
+
+    ``None`` when all Yahoo has is the first session's bar and it was withheld
+    as unsettled, so the caller can tell that from a symbol without data.
+    """
+    df = await get_price_provider().fetch_history(ref, period=period)
+    quote = (await fetch_session_quotes([ref])).get(ref)
+    count = await store_frame(db, ref, df, quote)
+    if len(df) == 1 and drop_unsettled(df, ref, quote).empty:
+        return None
+    return count
 
 
 async def sync_asset_prices_range(db: AsyncSession, ref: AssetRef, start: date, last: date) -> int:

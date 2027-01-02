@@ -1,11 +1,13 @@
 """Tests for the prices router (GET /prices, GET /indicators, POST /refresh)."""
 
 from datetime import date, timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from tests.helpers import make_yahoo_df, seed_asset_with_prices
+from app.domain import FIRST_SESSION_UNSETTLED
+from app.models import Asset, AssetType
+from tests.helpers import daily_date_index, make_yahoo_df, seed_asset_with_prices
 
 pytestmark = pytest.mark.asyncio(loop_scope="function")
 
@@ -61,6 +63,35 @@ async def test_get_prices_unknown_404(client):
     with patch("app.services.price_service.get_price_provider", return_value=mock_prov):
         resp = await client.get("/api/assets/XXXX/prices")
     assert resp.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("bars", "detail"),
+    [(1, FIRST_SESSION_UNSETTLED), (0, "No price data available for NEWCO")],
+)
+async def test_get_detail_without_a_stored_bar(client, db, bars, detail):
+    """A first session still open reads differently from a symbol without data."""
+    db.add(Asset(symbol="NEWCO", name="NewCo", type=AssetType.STOCK, currency="USD"))
+    await db.commit()
+    today = date.today()
+    frame = make_yahoo_df(n_days=1).set_index(daily_date_index(1, start=today))
+    mock_prov = MagicMock()
+    mock_prov.fetch_history = AsyncMock(return_value=frame.iloc[:bars])
+    mock_prov.batch_fetch_quotes = AsyncMock(
+        return_value=[
+            MagicMock(
+                symbol="NEWCO",
+                price=100.0,
+                previous_close=90.0,
+                market_state="REGULAR",
+                session_date=today.isoformat(),
+            )
+        ]
+    )
+    with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
+        resp = await client.get("/api/assets/NEWCO/detail")
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == detail
 
 
 # --- GET /indicators ---
