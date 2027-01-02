@@ -95,6 +95,18 @@ async def test_get_detail_without_a_stored_bar(client, db, bars, detail):
     assert resp.json()["detail"] == detail
 
 
+@pytest.mark.parametrize("route", ["prices", "indicators", "detail"])
+async def test_failed_backfill_serves_the_stored_bars(client, db, route):
+    await seed_asset_with_prices(db, symbol="SHORT", n_days=20)
+    mock_prov = MagicMock()
+    mock_prov.fetch_history = AsyncMock(side_effect=ValueError("Yahoo unavailable"))
+    with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
+        resp = await client.get(f"/api/assets/SHORT/{route}?period=1y")
+    assert resp.status_code == 200
+    assert resp.json()
+    mock_prov.fetch_history.assert_awaited()
+
+
 # --- GET /indicators ---
 
 
