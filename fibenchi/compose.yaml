@@ -4,7 +4,7 @@ networks:
     name: fibenchi
 services:
   fibenchi:
-    image: gitea.wstation.jarivm.be/lab/fibenchi:c4bce5d3ad4b3bca4b0fb5af498aebd98cf7fcfa@sha256:e9b6343f62a39b7740f5b2c0fbae1afb372bd81c2515392878abb92d954f1dc4
+    image: gitea.wstation.jarivm.be/lab/fibenchi:ec7e7c8ca7d0203972e5d13ceee5e09991251e32@sha256:e578d5c740dd915dcaf0095a533c20ce47f69602782234f686456b1853c5aac2
     container_name: fibenchi
     restart: unless-stopped
     deploy:
