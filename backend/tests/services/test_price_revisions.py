@@ -1,6 +1,5 @@
 """A corrected or deleted bar reaches every cache built on stored prices."""
 
-from contextlib import contextmanager
 from datetime import date, timedelta
 from unittest.mock import AsyncMock, patch
 
@@ -43,19 +42,11 @@ async def _book(db) -> tuple[Asset, list[PriceHistory]]:
     return asset, bars
 
 
-@contextmanager
-def _sqlite_upsert(db):
-    """Skip the PostgreSQL-only statement; the rest of the write runs for real."""
-    with patch.object(db, "execute", AsyncMock()):
-        yield
-
-
 async def _correct_last_close(db, asset, bars, close: float):
     bar = bars[-1]
-    bar.close = close
     row = {"open": close, "high": close, "low": close, "close": close, "volume": 1}
-    with _sqlite_upsert(db):
-        await PriceRepository(db).upsert_prices(AssetRef.of(asset), pd.DataFrame([row], index=[bar.date]))
+    await PriceRepository(db).upsert_prices(AssetRef.of(asset), pd.DataFrame([row], index=[bar.date]))
+    await db.refresh(bar)
 
 
 @patch("app.services.compute.group.merge_fundamentals_from_cache")

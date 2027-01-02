@@ -378,14 +378,7 @@ async def test_move_scales_follow_a_price_write(client, db):
         {"open": [500.0], "high": [500.0], "low": [500.0], "close": [500.0], "volume": [1]},
         index=[dates[-20]],
     )
-    await db.execute(
-        PriceHistory.__table__.update()
-        .where(PriceHistory.asset_id == asset.id, PriceHistory.date == dates[-20])
-        .values(close=500.0)
-    )
-    # The upsert statement is PostgreSQL-only; the rest of the write runs for real.
-    with patch.object(db, "execute", AsyncMock()):
-        await _upsert_prices(db, AssetRef("MSFT", asset.id), frame)
+    await _upsert_prices(db, AssetRef("MSFT", asset.id), frame)
 
     after = (await client.get("/api/move-scales")).json()["MSFT"]["1wk"]
     assert after["quantiles"][-1] > before["quantiles"][-1]

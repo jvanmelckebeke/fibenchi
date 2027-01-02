@@ -61,6 +61,10 @@ def _df_from_closes(closes):
     )
 
 
+async def _stored_closes(db, asset) -> list[float]:
+    return [p.close for p in await PriceRepository(db).list_by_asset(asset.id)]
+
+
 def _mock_provider(**overrides):
     """Create a mock PriceProvider with async method stubs."""
     provider = MagicMock()
@@ -80,28 +84,23 @@ async def test_sync_calls_fetch_with_period(db):
     await db.flush()
 
     mock_prov = _mock_provider()
-    with (
-        patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
-        patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=10),
-    ):
+    with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
         count = await sync_asset_prices(db, AssetRef.of(asset), period="6mo")
 
     mock_prov.fetch_history.assert_awaited_once_with("TEST", period="6mo")
     assert count == 10
+    assert len(await PriceRepository(db).list_by_asset(asset.id)) == 10
 
 
 async def test_sync_returns_upsert_count(db):
-    """Return value matches what _upsert_prices returns."""
+    """Return value is the number of rows written."""
     asset = Asset(symbol="X", name="X", type=AssetType.STOCK, currency="USD")
     db.add(asset)
     await db.flush()
 
     mock_prov = _mock_provider()
-    with (
-        patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
-        patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=7),
-    ):
-        assert await sync_asset_prices(db, asset) == 7
+    with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
+        assert await sync_asset_prices(db, AssetRef.of(asset)) == 10
 
 
 # --- sync_asset_prices_range ---
@@ -115,14 +114,11 @@ async def test_sync_range_passes_dates(db):
 
     start, end = date(2025, 1, 1), date(2025, 6, 30)
     mock_prov = _mock_provider()
-    with (
-        patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
-        patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=5),
-    ):
+    with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
         count = await sync_asset_prices_range(db, AssetRef.of(asset), start, end)
 
     mock_prov.fetch_history.assert_awaited_once_with("RNG", start=start, last=end)
-    assert count == 5
+    assert count == 10
 
 
 async def test_sync_range_past_skips_quote_roundtrip(db):
@@ -132,10 +128,7 @@ async def test_sync_range_past_skips_quote_roundtrip(db):
     await db.flush()
 
     mock_prov = _mock_provider()
-    with (
-        patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
-        patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=3),
-    ):
+    with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
         await sync_asset_prices_range(db, AssetRef.of(asset), date(2025, 1, 1), date(2025, 6, 30))
 
     mock_prov.batch_fetch_quotes.assert_not_awaited()
@@ -157,19 +150,10 @@ async def test_sync_range_to_today_drops_unsettled_bar(db):
     quotes = [Quote(**{"symbol": "MT.AS", "price": 64.28, "previous_close": 64.44, "market_state": "REGULAR"})]
     mock_prov = _mock_provider(fetch_history=df, batch_fetch_quotes=quotes)
 
-    captured = {}
-
-    async def _capture(*args):
-        captured["len"] = len(args[2])
-        return len(args[2])
-
-    with (
-        patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
-        patch("app.services.price_sync._upsert_prices", side_effect=_capture),
-    ):
+    with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
         await sync_asset_prices_range(db, AssetRef.of(asset), date(2026, 1, 1), date.today())
 
-    assert captured["len"] == 2  # partial dropped
+    assert await _stored_closes(db, asset) == [60.0, 64.44]  # partial dropped
     mock_prov.batch_fetch_quotes.assert_awaited_once()
 
 
@@ -186,19 +170,10 @@ async def test_sync_range_to_today_without_quote_stores_settled_bars(db):
     df = _df_from_closes([60.0, 64.44, 63.10])
     mock_prov = _mock_provider(fetch_history=df, batch_fetch_quotes=[])
 
-    captured = {}
-
-    async def _capture(*args):
-        captured["len"] = len(args[2])
-        return len(args[2])
-
-    with (
-        patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
-        patch("app.services.price_sync._upsert_prices", side_effect=_capture),
-    ):
+    with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
         await sync_asset_prices_range(db, AssetRef.of(asset), date(2026, 1, 1), date.today())
 
-    assert captured["len"] == 3
+    assert await _stored_closes(db, asset) == [60.0, 64.44, 63.10]
 
 
 async def test_sync_range_ending_yesterday_keeps_the_stored_bar_of_today(db):
@@ -213,10 +188,7 @@ async def test_sync_range_ending_yesterday_keeps_the_stored_bar_of_today(db):
     quotes = [Quote(symbol="RNG", price=103.0, previous_close=102.0, market_state="CLOSED")]
     mock_prov = _mock_provider(fetch_history=df, batch_fetch_quotes=quotes)
 
-    with (
-        patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
-        patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=3),
-    ):
+    with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
         await sync_asset_prices_range(
             db, AssetRef.of(asset), date.today() - timedelta(days=30), date.today() - timedelta(days=1)
         )
@@ -246,10 +218,7 @@ async def test_sync_all_fetches_batch(db):
 
     mock_data = {"AAPL": _make_df(), "MSFT": _make_df()}
     mock_prov = _mock_provider(batch_fetch_history=mock_data)
-    with (
-        patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
-        patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=10),
-    ):
+    with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
         counts = await sync_all_prices(db, period="1y")
 
     # Verify batch_fetch_history was called with both symbols
@@ -274,10 +243,7 @@ async def test_sync_all_skips_unknown_symbols(db):
     # Provider returns data for AAPL and an unknown EXTRA symbol
     mock_data = {"AAPL": _make_df(), "EXTRA": _make_df()}
     mock_prov = _mock_provider(batch_fetch_history=mock_data)
-    with (
-        patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
-        patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=10),
-    ):
+    with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
         counts = await sync_all_prices(db, period="1y")
 
     assert "AAPL" in counts
@@ -295,7 +261,6 @@ async def test_sync_all_retries_symbols_missing_from_batch(db, caplog):
     mock_prov = _mock_provider(batch_fetch_history={"AAPL": _make_df()})
     with (
         patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
-        patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=10),
         caplog.at_level(logging.WARNING, logger="app.services.price_sync"),
     ):
         counts = await sync_all_prices(db, period="1y")
@@ -315,7 +280,6 @@ async def test_sync_all_no_retry_when_batch_entirely_empty(db, caplog):
     mock_prov = _mock_provider(batch_fetch_history={})
     with (
         patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
-        patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=10),
         caplog.at_level(logging.ERROR, logger="app.services.price_sync"),
     ):
         counts = await sync_all_prices(db)
@@ -338,12 +302,10 @@ async def test_sync_all_subunit_venue_survives_a_dropped_quote(db, caplog):
     await db.commit()
 
     session = RecordedSession(replies={"RR.L": edited_chart(currency=None)})
-    upserted = AsyncMock(return_value=10)
     yahoo_client._invalidate_session()
     with (
         patch("app.services.yahoo.client.Ticker", partial(Ticker, session=session)),
         patch("app.services.price_sync.get_price_provider", return_value=YahooPriceProvider()),
-        patch("app.services.price_sync._upsert_prices", new=upserted),
         caplog.at_level(logging.WARNING, logger="app.services.price_sync"),
     ):
         counts = await sync_all_prices(db, period="1y")
@@ -351,7 +313,7 @@ async def test_sync_all_subunit_venue_survives_a_dropped_quote(db, caplog):
 
     assert "RR.L" not in counts
     assert "Retry fetch for RR.L failed" in caplog.text
-    assert all(call.args[1] != "RR.L" for call in upserted.await_args_list)
+    assert await _stored_closes(db, a2) == []
 
 
 async def test_sync_all_retry_failure_is_non_fatal(db):
@@ -363,10 +325,7 @@ async def test_sync_all_retry_failure_is_non_fatal(db):
 
     mock_prov = _mock_provider(batch_fetch_history={"AAPL": _make_df()})
     mock_prov.fetch_history = AsyncMock(side_effect=Exception("boom"))
-    with (
-        patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
-        patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=10),
-    ):
+    with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
         counts = await sync_all_prices(db)
 
     assert counts == {"AAPL": 10}
@@ -487,22 +446,10 @@ async def test_sync_all_drops_unsettled_bar(db):
     quotes = [Quote(**{"symbol": "IBM", "price": 220.84, "previous_close": 290.23, "market_state": "REGULAR"})]
     mock_prov = _mock_provider(batch_fetch_history=mock_data, batch_fetch_quotes=quotes)
 
-    captured = {}
-
-    async def _capture(*args):
-        df = args[2]
-        captured["len"] = len(df)
-        captured["last_close"] = float(df.iloc[-1]["close"])
-        return len(df)
-
-    with (
-        patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
-        patch("app.services.price_sync._upsert_prices", side_effect=_capture),
-    ):
+    with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
         await sync_all_prices(db, period="1y")
 
-    assert captured["len"] == 2  # 3 bars minus the dropped partial
-    assert captured["last_close"] == 290.23  # last completed close remains
+    assert await _stored_closes(db, a1) == [305.0, 290.23]  # the partial is dropped
 
 
 async def test_sync_all_keeps_settled_bar(db):
@@ -516,19 +463,10 @@ async def test_sync_all_keeps_settled_bar(db):
     quotes = [Quote(**{"symbol": "MT.AS", "price": 58.72, "previous_close": 58.04, "market_state": "POSTPOST"})]
     mock_prov = _mock_provider(batch_fetch_history=mock_data, batch_fetch_quotes=quotes)
 
-    captured = {}
-
-    async def _capture(*args):
-        captured["len"] = len(args[2])
-        return len(args[2])
-
-    with (
-        patch("app.services.price_sync.get_price_provider", return_value=mock_prov),
-        patch("app.services.price_sync._upsert_prices", side_effect=_capture),
-    ):
+    with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
         await sync_all_prices(db, period="1y")
 
-    assert captured["len"] == 3  # nothing dropped
+    assert await _stored_closes(db, a1) == [57.5, 58.04, 59.0]  # nothing dropped
 
 
 # --- drop_unsettled_last_bar: session-date guard (mid-session Yahoo lag) ---
@@ -636,18 +574,10 @@ async def test_anchorless_persist_withholds_and_never_purges(db):
     # withhold fires regardless of the hour the test runs at.
     df = _df_ending(date.today(), [305.0, 290.23, 224.14])
 
-    captured = {}
+    await _drop_and_persist(db, AssetRef.of(asset), df, _NO_ANCHOR)
 
-    async def _capture(*args):
-        captured["len"] = len(args[2])
-        return len(args[2])
-
-    with patch("app.services.price_sync._upsert_prices", side_effect=_capture):
-        await _drop_and_persist(db, AssetRef.of(asset), df, _NO_ANCHOR)
-
-    assert captured["len"] == 2  # today's bar withheld
-    latest = await PriceRepository(db).get_latest_closes([asset.id])
-    assert latest[asset.id][0] == date.today()  # stored row untouched
+    # Today's bar is withheld, so the stored row keeps its close.
+    assert await _stored_closes(db, asset) == [305.0, 290.23, 500.0]
 
 
 # --- _drop_and_persist: purge an orphaned partial a re-sync can't upsert away ---
@@ -667,11 +597,9 @@ async def test_drop_and_persist_deletes_orphaned_partial(db):
     # so drop_unsettled removes it; kept ends at an early-January date.
     df = _df_from_closes([305.0, 290.23, 224.14])
     anchor = (220.84, 290.23, "REGULAR", None)
-    with patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=2):
-        await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
+    await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
 
-    latest = await PriceRepository(db).get_latest_closes([asset.id])
-    assert asset.id not in latest  # the orphaned 2025-06-30 partial was deleted
+    assert await _stored_closes(db, asset) == [305.0, 290.23]  # the 2025-06-30 orphan is gone
 
 
 async def test_drop_and_persist_keeps_rows_when_the_frame_is_stale(db):
@@ -690,8 +618,7 @@ async def test_drop_and_persist_keeps_rows_when_the_frame_is_stale(db):
     # and the frame is dated 2025-01 → far outside PURGE_FRESHNESS_DAYS.
     df = _df_from_closes([57.5, 58.04, 59.0])
     anchor = (58.72, 58.04, "POSTPOST", None)
-    with patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=3):
-        await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
+    await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
 
     latest = await PriceRepository(db).get_latest_closes([asset.id])
     assert latest[asset.id][0] == date(2025, 6, 30)  # untouched
@@ -715,11 +642,10 @@ async def test_drop_and_persist_purges_orphan_the_provider_stopped_reporting(db)
     # Settled frame ending today: nothing to drop, but authoritative about now.
     df = _df_ending(date.today(), [57.5, 58.04, 59.0])
     anchor = (59.0, 58.04, "POSTPOST", None)
-    with patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=3):
-        await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
+    await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
 
     latest = await PriceRepository(db).get_latest_closes([asset.id])
-    assert asset.id not in latest  # orphan gone; only the (mocked) upsert remains
+    assert latest[asset.id][0] == date.today()  # the orphan past it is gone
 
 
 async def test_drop_and_persist_current_frame_keeps_its_own_last_bar(db):
@@ -734,8 +660,7 @@ async def test_drop_and_persist_current_frame_keeps_its_own_last_bar(db):
 
     df = _df_ending(today, [57.5, 58.04, 59.0])
     anchor = (59.0, 58.04, "POSTPOST", None)
-    with patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=3):
-        await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
+    await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
 
     latest = await PriceRepository(db).get_latest_closes([asset.id])
     assert latest[asset.id][0] == today
@@ -752,8 +677,7 @@ async def test_drop_and_persist_keeps_stored_bar_when_the_frame_has_no_price_for
 
     df = _df_ending(today, [57.5, 58.04, float("nan")])
     anchor = (59.0, 58.04, market_state, today)
-    with patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=2):
-        await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
+    await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
 
     latest = await PriceRepository(db).get_latest_closes([asset.id])
     assert latest[asset.id][0] == today
@@ -782,11 +706,10 @@ async def test_drop_and_persist_keeps_a_stored_settled_bar_the_frame_leaves_out(
     if lagging_close is not None:
         df = _df_ending(today, [57.5, 58.04, lagging_close])
     anchor = (59.0, 58.04, market_state, today)
-    with patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=2):
-        await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
+    await _drop_and_persist(db, AssetRef.of(asset), df, anchor)
 
     latest = await PriceRepository(db).get_latest_closes([asset.id])
-    assert (asset.id in latest) is survives
+    assert (latest[asset.id][0] == today) is survives
 
 
 # --- #635: the session date is direct evidence, so it outranks the heuristic --

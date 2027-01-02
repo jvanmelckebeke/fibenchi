@@ -290,17 +290,14 @@ async def test_backfill_keeps_the_stored_bar_of_today(db, backfill):
     _earliest_date_cache.clear()
     provider = _RangeProvider()
 
-    with (
-        patch("app.services.price_sync.get_price_provider", return_value=provider),
-        patch("app.services.price_sync._upsert_prices", new_callable=AsyncMock, return_value=1),
-    ):
+    with patch("app.services.price_sync.get_price_provider", return_value=provider):
         if backfill == "period":
             await _ensure_prices(db, asset, "1y")
         else:
             await _ensure_warmup_prices(db, asset, prices, date.today())
 
     assert provider.last == date.today()
-    assert [p.date for p in await repo.list_by_asset(asset.id)] == [date.today()]
+    assert date.today() in [p.date for p in await repo.list_by_asset(asset.id)]
 
 
 async def test_untracked_chart_asks_up_to_today():

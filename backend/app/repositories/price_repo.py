@@ -369,8 +369,8 @@ class PriceRepository:
     async def upsert_prices(self, ref: AssetRef, df: pd.DataFrame) -> int:
         """Upsert price rows from a DataFrame. Returns row count.
 
-        Uses PostgreSQL ON CONFLICT DO UPDATE, in chunks. For SQLite (tests),
-        this method is typically mocked.
+        Uses ON CONFLICT DO UPDATE, in chunks. The statement names the key
+        columns, not ``uq_asset_date``, so the SQLite test database runs it too.
         """
         if df.empty:
             return 0
@@ -388,7 +388,7 @@ class PriceRepository:
         for chunk in _chunked(rows, UPSERT_CHUNK_ROWS):
             stmt = pg_insert(PriceHistory).values(chunk)
             stmt = stmt.on_conflict_do_update(
-                constraint="uq_asset_date",
+                index_elements=["asset_id", "date"],
                 set_={col: getattr(stmt.excluded, col) for col in updated},
             )
             await self.db.execute(stmt)
