@@ -8,7 +8,7 @@ from datetime import datetime
 import pandas as pd
 
 from app.services.yahoo._base import _YahooBase
-from app.services.yahoo._history import padded_history_frame
+from app.services.yahoo._chart import read_chart
 from app.services.yahoo.currency import resolve_currency
 
 logger = logging.getLogger(__name__)
@@ -42,42 +42,23 @@ class _IntradayMixin(_YahooBase):
             return {}
 
         def _fetch() -> dict[str, list[ProviderIntradayBar]]:
-            ticker = self._ticker(symbols)
-            try:
-                price_data = self._reconnecting(lambda: self._ticker(symbols).price)
-            except Exception:
-                logger.warning("intraday: price request failed", exc_info=True)
-                price_data = {}
-
             params = {"range": "1d", "interval": "1m", "includePrePost": "true"}
             data = self._charts(symbols, params)
-            for sym in symbols:
-                sym_data = data.get(sym)
-                if isinstance(sym_data, str):
-                    logger.debug("Yahoo intraday error for %s: %s", sym, sym_data)
-
-            hist = padded_history_frame(ticker, data, params, symbols)
-            if hist.empty:
-                return {}
-
-            available = set(hist.index.get_level_values(0).unique()) if isinstance(hist.index, pd.MultiIndex) else None
 
             out: dict[str, list[ProviderIntradayBar]] = {}
             for sym in symbols:
+                if sym not in data:
+                    continue
+                if isinstance(data[sym], str):
+                    logger.debug("Yahoo intraday error for %s: %s", sym, data[sym])
                 try:
-                    if available is not None:
-                        if sym not in available:
-                            logger.debug("No intraday data returned by Yahoo for %s", sym)
-                            continue
-                        df = hist.loc[sym].copy()
-                    else:
-                        df = hist.copy()
-                    if df.empty:
+                    chart = read_chart(self._ticker(sym), sym, data[sym], params)
+                    if chart is None:
+                        logger.debug("No intraday data returned by Yahoo for %s", sym)
                         continue
+                    df = chart.frame
 
-                    info = price_data.get(sym, {}) if isinstance(price_data, dict) else {}
-                    info = info if isinstance(info, dict) else {}
-                    _, divisor = resolve_currency(info, sym)
+                    _, divisor = resolve_currency(chart.meta, sym)
                     if divisor is None:
                         logger.warning(
                             "intraday: no currency for %s and its venue quotes in "
@@ -85,12 +66,7 @@ class _IntradayMixin(_YahooBase):
                             sym,
                         )
                         continue
-                    tz_name = info.get("exchangeTimezoneName")
-
-                    if not tz_name and len(df) > 0:
-                        first_ts = pd.Timestamp(df.index[0])
-                        if first_ts.tzinfo is not None:
-                            tz_name = str(first_ts.tzinfo)
+                    tz_name = chart.meta.get("exchangeTimezoneName")
 
                     bars: list[ProviderIntradayBar] = []
                     for idx, row in df.iterrows():
@@ -119,9 +95,8 @@ class _IntradayMixin(_YahooBase):
                         )
                     if bars:
                         out[sym] = bars
-                except (KeyError, TypeError) as exc:
-                    logger.warning("Failed to parse intraday data for %s: %s", sym, exc)
-                    continue
+                except Exception as exc:
+                    logger.warning("Failed to parse intraday data for %s: %r", sym, exc)
             return out
 
         return await asyncio.to_thread(self._call, _fetch, lambda: {})
@@ -152,31 +127,21 @@ class _IntradayMixin(_YahooBase):
             return {}
 
         def _fetch() -> dict[str, pd.DataFrame]:
-            ticker = self._ticker(symbols)
             params = {"range": f"{days}d", "interval": interval}
             data = self._charts(symbols, params)
 
-            hist = padded_history_frame(ticker, data, params, symbols)
-            if hist.empty:
-                return {}
-
-            available = set(hist.index.get_level_values(0).unique()) if isinstance(hist.index, pd.MultiIndex) else None
-
             out: dict[str, pd.DataFrame] = {}
             for sym in symbols:
+                if sym not in data:
+                    continue
                 try:
-                    if available is not None:
-                        if sym not in available:
-                            continue
-                        df = hist.loc[sym].copy()
-                    else:
-                        df = hist.copy()
-                except (KeyError, TypeError) as exc:
-                    logger.warning("Failed to parse intraday history for %s: %s", sym, exc)
+                    chart = read_chart(self._ticker(sym), sym, data[sym], params)
+                except Exception as exc:
+                    logger.warning("Failed to parse intraday history for %s: %r", sym, exc)
                     continue
-                if df.empty or "volume" not in df.columns:
+                if chart is None or "volume" not in chart.frame.columns:
                     continue
-                out[sym] = df
+                out[sym] = chart.frame
             return out
 
         return await asyncio.to_thread(self._call, _fetch, lambda: {})
