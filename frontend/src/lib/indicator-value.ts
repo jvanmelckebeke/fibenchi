@@ -16,7 +16,7 @@
  * current one.
  */
 
-import type { IndicatorSummary, Quote } from "@/lib/types"
+import type { Indicator, IndicatorSummary, Quote } from "@/lib/types"
 import {
   getDescriptorByField,
   getNumericValue,
@@ -92,6 +92,18 @@ export function resolveIndicatorValue(
     return { status: "withheld", reason: { kind: "no_data" }, behind }
   }
   return { status: "ok", value: stored, source: "settled", behind }
+}
+
+/** The detail endpoint's row for one day, as the snapshot the resolvers read.
+ * `bars` is unknown: the rows shown don't say how many were computed from. */
+export function snapshotFromRow(row: Indicator): IndicatorSummary {
+  return {
+    close: row.close,
+    as_of: row.date,
+    change_pct: null,
+    bars: null,
+    values: row.values,
+  }
 }
 
 /** Human explanation for a blanked cell, or null when there is nothing useful

@@ -43,13 +43,15 @@ export interface AssetCardProps {
 
 function MiniIndicatorCard({
   descriptor,
-  values,
+  quote,
+  snapshot,
   currency,
   expanded,
   className,
 }: {
   descriptor: IndicatorDescriptor
-  values?: Record<string, number | string | null>
+  quote?: Quote
+  snapshot?: IndicatorSummary
   currency: string
   expanded?: boolean
   className?: string
@@ -60,7 +62,8 @@ function MiniIndicatorCard({
       <span className="text-[10px] text-muted-foreground">{descriptor.shortLabel}</span>
       <IndicatorValue
         descriptor={descriptor}
-        values={values}
+        quote={quote}
+        snapshot={snapshot}
         currency={currency}
         compact
         expanded={expanded}
@@ -163,7 +166,8 @@ export const AssetCard = memo(function AssetCard({
                       <MiniIndicatorCard
                         key={desc.id}
                         descriptor={desc}
-                        values={indicatorData?.values}
+                        quote={quote}
+                        snapshot={indicatorData}
                         currency={currency}
                         expanded={isAlone || isLastOdd}
                         className={isLastOdd ? "col-span-2" : undefined}

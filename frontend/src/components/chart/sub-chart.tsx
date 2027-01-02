@@ -32,7 +32,7 @@ export function SubChart({
 
   const { startLifecycle } = useChartLifecycle(containerRef, [chartRef])
   const registerChart = useRegisterChart()
-  const { hoverValues, latestValues } = useChartHoverValues()
+  const { hoverValues } = useChartHoverValues()
   const { indicators } = useChartData()
 
   const descriptor = getDescriptorById(descriptorId)
@@ -86,7 +86,7 @@ export function SubChart({
     <Fragment>
       {showLegend && (
         <div className="px-1 py-1">
-          <SubChartLegend descriptorId={descriptorId} values={hoverValues} latest={latestValues} />
+          <SubChartLegend descriptorId={descriptorId} values={hoverValues} />
         </div>
       )}
       <div ref={containerRef} className={`w-full ${roundedClass} overflow-hidden`} />

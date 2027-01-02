@@ -11,8 +11,10 @@ import {
   type IndicatorCategory,
   type Placement,
 } from "@/lib/indicator-registry"
+import { BEHIND_CLASS, indicatorDisplay, type IndicatorDisplay } from "@/lib/indicator-display"
+import { resolveIndicatorValue, snapshotFromRow } from "@/lib/indicator-value"
 import { useSettings } from "@/lib/settings"
-import type { Indicator, Quote } from "@/lib/api"
+import type { Indicator, IndicatorSummary, Quote } from "@/lib/api"
 
 interface StatsPanelProps {
   indicators: Indicator[]
@@ -23,6 +25,12 @@ interface StatsPanelProps {
 
 export function StatsPanel({ indicators, indicatorVisibility, currency, quote }: StatsPanelProps) {
   const { settings } = useSettings()
+  // The row as stored: the quote's 10-day avg_volume below must not become
+  // RVOL's 20-day baseline.
+  const snapshot = useMemo(() => {
+    const last = indicators.at(-1)
+    return last ? snapshotFromRow(last) : undefined
+  }, [indicators])
   const latestValues = useMemo(() => {
     if (!indicators.length) return undefined
     const values = { ...indicators[indicators.length - 1].values }
@@ -40,13 +48,18 @@ export function StatsPanel({ indicators, indicatorVisibility, currency, quote }:
     for (const desc of visible) {
       // Hide indicators whose primary field has no data (e.g. fundamentals for ETFs)
       const mainField = desc.series[0]?.field ?? desc.fields[0]
-      if (latestValues && latestValues[mainField] == null) continue
+      if (desc.live?.field === mainField) {
+        // A live value can exist where the stored one is null, and a withheld
+        // one has a reason to show. Only "no data" hides the row.
+        const resolved = resolveIndicatorValue(mainField, quote, snapshot)
+        if (resolved.status === "withheld" && resolved.reason.kind === "no_data") continue
+      } else if (latestValues && latestValues[mainField] == null) continue
       const list = groups.get(desc.category) ?? []
       list.push(desc)
       groups.set(desc.category, list)
     }
     return groups
-  }, [indicatorVisibility, latestValues])
+  }, [indicatorVisibility, latestValues, quote, snapshot])
 
   if (!latestValues || grouped.size === 0) return null
 
@@ -63,6 +76,8 @@ export function StatsPanel({ indicators, indicatorVisibility, currency, quote }:
                 key={desc.id}
                 descriptor={desc}
                 values={latestValues}
+                quote={quote}
+                snapshot={snapshot}
                 currency={currency}
                 showDeltas={settings.show_indicator_deltas}
               />
@@ -94,16 +109,27 @@ function DeltaBadge({
 function StatRow({
   descriptor,
   values,
+  quote,
+  snapshot,
   currency,
   showDeltas,
 }: {
   descriptor: IndicatorDescriptor
   values: Record<string, number | string | null>
+  quote?: Quote
+  snapshot?: IndicatorSummary
   currency?: string
   showDeltas: boolean
 }) {
   const mainField = descriptor.series[0]?.field ?? descriptor.fields[0]
-  const main = formatIndicatorField(mainField, descriptor, values, currency)
+  // Live volume is shown as the quote gives it; everything else is resolved.
+  const quoteVolume =
+    (mainField === "volume" || mainField === "avg_volume") && quote?.[mainField] != null
+  const main: Pick<IndicatorDisplay, "text" | "colorClass"> & Partial<IndicatorDisplay> =
+    quoteVolume
+      ? formatIndicatorField(mainField, descriptor, values, currency)
+      : indicatorDisplay(mainField, descriptor, quote, snapshot, currency)
+  const mainClass = `text-sm font-semibold tabular-nums ${main.colorClass} ${main.behind ? BEHIND_CLASS : ""}`
   // Exclude delta/sigma fields from secondary display — they're shown via DeltaBadge
   const secondaryFields = descriptor.fields.filter(
     (f) => f !== mainField && !f.endsWith("_delta") && !f.endsWith("_delta_sigma")
@@ -117,7 +143,7 @@ function StatRow({
         <div className="flex items-baseline justify-between gap-4">
           <span className="text-sm font-medium">{descriptor.label}</span>
           <span className="flex items-baseline">
-            <span className={`text-sm font-semibold tabular-nums ${main.colorClass}`}>
+            <span className={mainClass} title={main.title}>
               {main.text}
             </span>
             {showDeltas && <DeltaBadge field={mainField} values={values} />}
@@ -150,7 +176,7 @@ function StatRow({
       <div className="flex items-baseline justify-between gap-4">
         <span className="text-sm font-medium">{descriptor.label}</span>
         <span className="flex items-baseline">
-          <span className={`text-sm font-semibold tabular-nums ${main.colorClass}`}>
+          <span className={mainClass} title={main.title}>
             {main.text}
           </span>
           {showDeltas && <DeltaBadge field={mainField} values={values} />}

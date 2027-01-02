@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { type IndicatorDescriptor } from "@/lib/indicator-registry"
 import { buildIndicatorTimeMap } from "@/lib/chart-utils"
 import { IndicatorValue } from "@/components/indicators/indicator-value"
-import { useChartHoverValues, useChartData } from "./chart-sync-provider"
+import { useChartHoverValues, useChartData, useChartLatest } from "./chart-sync-provider"
 import { createSubChart, setSubChartData, type SubChartState } from "./chart-builders"
 import { SubChartLegend } from "./chart-legends"
 import { useChartLifecycle } from "@/hooks/use-chart-lifecycle"
@@ -14,13 +14,7 @@ import { useChartLifecycle } from "@/hooks/use-chart-lifecycle"
 // Modal chart (standalone, no crosshair sync)
 // ---------------------------------------------------------------------------
 
-function ModalChart({
-  descriptor,
-  latestValues,
-}: {
-  descriptor: IndicatorDescriptor
-  latestValues: LegendValues
-}) {
+function ModalChart({ descriptor }: { descriptor: IndicatorDescriptor }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const stateRef = useRef<SubChartState | null>(null)
@@ -82,7 +76,7 @@ function ModalChart({
 
   return (
     <div className="flex flex-col gap-1">
-      <SubChartLegend descriptorId={descriptor.id} values={hoverValues} latest={latestValues} />
+      <SubChartLegend descriptorId={descriptor.id} values={hoverValues} />
       <div ref={containerRef} className="w-full overflow-hidden rounded-md" />
     </div>
   )
@@ -100,10 +94,23 @@ interface IndicatorCardsProps {
 }
 
 export function IndicatorCards({ descriptors, currency, compact }: IndicatorCardsProps) {
-  const { hoverValues, latestValues } = useChartHoverValues()
+  const { hoverValues } = useChartHoverValues()
+  const latest = useChartLatest()
   const [openDescriptor, setOpenDescriptor] = useState<IndicatorDescriptor | null>(null)
 
-  const values = hoverValues?.indicators ?? latestValues.indicators
+  // A hovered day is history: its stored values, with no quote to resolve them against.
+  const { quote, snapshot } = hoverValues
+    ? {
+        quote: undefined,
+        snapshot: {
+          close: null,
+          as_of: null,
+          change_pct: null,
+          bars: null,
+          values: hoverValues.indicators as Record<string, number>,
+        },
+      }
+    : latest
 
   const handleOpenChange = useCallback((open: boolean) => {
     if (!open) setOpenDescriptor(null)
@@ -140,7 +147,8 @@ export function IndicatorCards({ descriptors, currency, compact }: IndicatorCard
             </div>
             <IndicatorValue
               descriptor={desc}
-              values={values}
+              quote={quote}
+              snapshot={snapshot}
               currency={currency}
               compact={compact}
             />
@@ -156,7 +164,7 @@ export function IndicatorCards({ descriptors, currency, compact }: IndicatorCard
               <p className="text-sm text-muted-foreground">{openDescriptor.description}</p>
             )}
           </DialogHeader>
-          {openDescriptor && <ModalChart descriptor={openDescriptor} latestValues={latestValues} />}
+          {openDescriptor && <ModalChart descriptor={openDescriptor} />}
         </DialogContent>
       </Dialog>
     </>
