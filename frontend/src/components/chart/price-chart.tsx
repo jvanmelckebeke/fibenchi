@@ -1,5 +1,5 @@
 import { useMemo, useCallback } from "react"
-import type { Price, Indicator, Annotation, AssetType } from "@/lib/api"
+import type { Price, Indicator, Annotation, AssetType, Quote } from "@/lib/api"
 import { ChartSyncProvider } from "./chart-sync-provider"
 import { CandlestickChart } from "./candlestick-chart"
 import { SubChart } from "./sub-chart"
@@ -28,6 +28,8 @@ interface PriceChartProps {
   currency?: string
   /** Asset type — indices have no meaningful volume, so the bars are suppressed. */
   assetType?: AssetType
+  /** Live quote, for the current values on the indicator cards and legends. */
+  quote?: Quote
 }
 
 export function PriceChart({
@@ -40,6 +42,7 @@ export function PriceChart({
   mainChartHeight = 400,
   currency,
   assetType,
+  quote,
 }: PriceChartProps) {
   const effectiveExcludes = useMemo(() => {
     const base = excludeIndicators ?? []
@@ -68,7 +71,7 @@ export function PriceChart({
   const mainRoundedClass = hasSubCharts ? "rounded-t-md" : "rounded-md"
 
   return (
-    <ChartSyncProvider prices={prices} indicators={indicators}>
+    <ChartSyncProvider prices={prices} indicators={indicators} quote={quote}>
       <div className="mb-4">
         <CandlestickChart
           annotations={annotations}

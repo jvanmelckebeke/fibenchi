@@ -7,6 +7,8 @@ import {
   type SeriesDescriptor,
 } from "@/lib/indicator-registry"
 import { formatCompactNumber } from "@/lib/format"
+import { BEHIND_CLASS, indicatorDisplay } from "@/lib/indicator-display"
+import { useChartLatest } from "./chart-sync-provider"
 
 export interface LegendValues {
   o?: number
@@ -108,47 +110,57 @@ export function Legend({ values, latest }: { values: LegendValues | null; latest
 export function SubChartLegend({
   descriptorId,
   values,
-  latest,
 }: {
   descriptorId: string
+  /** The day under the crosshair, or null to show the current values. */
   values: LegendValues | null
-  latest: LegendValues
 }) {
+  const { quote, snapshot } = useChartLatest()
   const desc = getDescriptorById(descriptorId)
   if (!desc) return null
-
-  const v = values ?? latest
 
   return (
     <div className="flex items-center gap-x-3 text-xs tabular-nums">
       <span className="text-muted-foreground">{desc.label}</span>
       {desc.series.map((s) => {
-        const val = v.indicators[s.field]
-        if (val === undefined) return null
+        const current = values ? null : indicatorDisplay(s.field, desc, quote, snapshot)
+        const val = current ? current.value : values?.indicators[s.field]
+        if (val == null) {
+          // A withheld value with a reason still says why.
+          if (!current?.title) return null
+          return (
+            <span key={s.field} className="text-muted-foreground" title={current.title}>
+              {s.label} {current.text}
+            </span>
+          )
+        }
 
+        const text = current?.text ?? `${val.toFixed(desc.decimals)}${desc.suffix ?? ""}`
+        const behindClass = current?.behind ? BEHIND_CLASS : ""
         // Use threshold color (Tailwind class) if available, otherwise inline style
         const thresholdClass = resolveThresholdColor(s.thresholdColors, val)
         const color = seriesTextColor(s)
 
         if (thresholdClass) {
           return (
-            <span key={s.field} className={thresholdClass}>
-              {s.label} {val.toFixed(desc.decimals)}
-              {desc.suffix ?? ""}
+            <span
+              key={s.field}
+              className={`${thresholdClass} ${behindClass}`}
+              title={current?.title}>
+              {s.label} {text}
             </span>
           )
         }
 
         return (
-          <span key={s.field}>
+          <span key={s.field} title={current?.title}>
             <span
               className="mr-1 inline-block h-0.5 w-2 align-middle"
               style={{ backgroundColor: color }}
             />
             {s.label}{" "}
-            <span style={{ color }}>
-              {val.toFixed(desc.decimals)}
-              {desc.suffix ?? ""}
+            <span className={behindClass} style={{ color }}>
+              {text}
             </span>
           </span>
         )

@@ -5,6 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ChartSyncProvider } from "@/components/chart/chart-sync-provider"
 import { SubChart } from "@/components/chart/sub-chart"
 import { useAssetDetail } from "@/lib/queries"
+import { useQuote } from "@/lib/quote-stream"
 import { toggleSetItem } from "@/lib/utils"
 import type { Asset } from "@/lib/api"
 
@@ -77,6 +78,7 @@ function ScannerRow({ symbol, name, descriptorId, period, onHide }: ScannerRowPr
   const { data: detail, isLoading } = useAssetDetail(symbol, period)
   const prices = detail?.prices
   const indicators = detail?.indicators
+  const quote = useQuote(symbol)
 
   if (isLoading || !prices?.length) {
     return (
@@ -91,7 +93,7 @@ function ScannerRow({ symbol, name, descriptorId, period, onHide }: ScannerRowPr
   }
 
   return (
-    <ChartSyncProvider prices={prices} indicators={indicators ?? []}>
+    <ChartSyncProvider prices={prices} indicators={indicators ?? []} quote={quote}>
       <div className="rounded-md border border-border p-3">
         <div className="mb-1 flex items-center gap-2">
           <Link to={`/asset/${symbol}`} className="text-sm font-semibold hover:underline">

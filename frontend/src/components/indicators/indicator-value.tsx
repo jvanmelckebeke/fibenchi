@@ -1,8 +1,6 @@
-import {
-  formatIndicatorField,
-  getNumericValue,
-  type IndicatorDescriptor,
-} from "@/lib/indicator-registry"
+import { getNumericValue, type IndicatorDescriptor } from "@/lib/indicator-registry"
+import { BEHIND_CLASS, indicatorDisplay } from "@/lib/indicator-display"
+import type { IndicatorSummary, Quote } from "@/lib/types"
 
 // ---------------------------------------------------------------------------
 // Shared indicator value display
@@ -21,40 +19,36 @@ import {
  */
 export function IndicatorValue({
   descriptor,
-  values,
+  quote,
+  snapshot,
   currency,
   compact,
   expanded,
 }: {
   descriptor: IndicatorDescriptor
-  values?: Record<string, number | string | null | undefined>
+  quote?: Quote
+  snapshot?: IndicatorSummary
   currency?: string
   compact?: boolean
   expanded?: boolean
 }) {
   const mainField = descriptor.series[0]?.field ?? descriptor.fields[0]
-  const main = formatIndicatorField(mainField, descriptor, values ?? {}, currency)
+  const main = indicatorDisplay(mainField, descriptor, quote, snapshot, currency)
+  const values = snapshot?.values
   const sizeClass = compact ? "text-sm" : "text-2xl"
-
-  if (main.text === "--") {
-    return (
-      <div className="flex flex-col">
-        <span className={`${sizeClass} font-semibold text-muted-foreground tabular-nums`}>--</span>
-      </div>
-    )
-  }
-
   const subSize = compact ? "text-[10px]" : "text-xs"
   const subGap = compact ? "gap-2" : "gap-3"
 
   return (
     <div className="flex flex-col">
-      <span className={`${sizeClass} font-semibold tabular-nums ${main.colorClass}`}>
+      <span
+        className={`${sizeClass} font-semibold tabular-nums ${main.colorClass} ${main.behind ? BEHIND_CLASS : ""}`}
+        title={main.title}>
         {main.text}
       </span>
 
       {/* ADX: show +DI / -DI below the main value */}
-      {descriptor.id === "adx" && (
+      {main.value != null && descriptor.id === "adx" && (
         <div
           className={`flex ${expanded ? "justify-center" : ""} ${subGap} mt-0.5 tabular-nums ${subSize}`}>
           <span className="text-emerald-500">
@@ -67,7 +61,7 @@ export function IndicatorValue({
       )}
 
       {/* MACD: show line + signal below histogram */}
-      {descriptor.id === "macd" && (
+      {main.value != null && descriptor.id === "macd" && (
         <div
           className={`flex ${expanded ? "justify-center" : ""} ${subGap} mt-0.5 tabular-nums ${subSize}`}>
           <span className="text-sky-400">

@@ -82,6 +82,7 @@ function HistoricalChartSection({
     isFetching: detailFetching,
   } = useAssetWindow(symbol, assetWindow)
   const { data: annotations } = useAnnotations(symbol)
+  const quote = useQuote(symbol.toUpperCase())
 
   if (detailLoading) {
     return <ChartSkeleton height={520} />
@@ -112,6 +113,7 @@ function HistoricalChartSection({
         chartType={chartType}
         currency={currency}
         assetType={assetType}
+        quote={quote}
       />
     </div>
   )
