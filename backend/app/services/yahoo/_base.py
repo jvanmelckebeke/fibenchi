@@ -38,6 +38,10 @@ class _YahooBase:
         """Run ``request``, once more on a new session if its connection broke."""
 
     @abstractmethod
+    def _chart_reply(self, symbol: str, params: dict) -> dict:
+        """One chart request, as ``{symbol: reply}``; raises when it fails."""
+
+    @abstractmethod
     def _charts(self, symbols: list[str], params: dict) -> dict:
         """Raw chart replies by symbol, for the requests that arrived."""
 
