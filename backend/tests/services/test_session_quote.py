@@ -62,7 +62,7 @@ def test_drop_unsettled_no_today_bar_kept():
 
 
 def test_drop_unsettled_missing_quote_kept():
-    """No quote anchors (fetch failed) → store every bar (prior behaviour)."""
+    """A quote without its price or previous close keeps a frame that ends before today."""
     df = df_from_closes([100.0, 105.0, 130.0])
     assert len(_drop(df, None, None, "REGULAR")) == len(df)
     assert len(_drop(df, 130.0, None, "REGULAR")) == len(df)

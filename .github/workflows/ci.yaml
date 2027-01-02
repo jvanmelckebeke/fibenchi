@@ -55,7 +55,7 @@ jobs:
       - run: ruff format --check .
 
       # The cross-language contract artifacts are generated from Python sources
-      # (schemas/companion.py, compute/indicators.py, price_sync.py) and
+      # (schemas/companion.py, compute/indicators.py, domain/session_quote.py) and
       # consumed by the separate companion app and by the web frontend.
       # Regenerate them here and fail if anything moves: a dirty tree means
       # someone edited a source without re-exporting, so the artifact the
