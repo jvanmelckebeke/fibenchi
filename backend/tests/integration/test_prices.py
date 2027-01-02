@@ -151,6 +151,16 @@ async def test_refresh_prices(client, db):
     assert resp.json() == {"symbol": asset.symbol, "synced": 42}
 
 
+async def test_refresh_without_provider_data_404(client, db):
+    asset = await seed_asset_with_prices(db, n_days=30)
+    mock_prov = MagicMock()
+    mock_prov.fetch_history = AsyncMock(side_effect=ValueError("No data"))
+    with patch("app.services.price_sync.get_price_provider", return_value=mock_prov):
+        resp = await client.post(f"/api/assets/{asset.symbol}/refresh?period=3mo")
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == f"No price data available for {asset.symbol}"
+
+
 async def test_refresh_nonexistent_404(client):
     resp = await client.post("/api/assets/NOPE/refresh")
     assert resp.status_code == 404

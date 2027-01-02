@@ -107,6 +107,27 @@ async def test_add_constituents_syncs_prices_for_asset_without_data(
     mock_sync.assert_awaited_once_with(db, AssetRef.of(new_asset), period="5y")
 
 
+@patch("app.services.pseudo_etf_service.sync_asset_prices", new_callable=AsyncMock)
+@patch("app.services.pseudo_etf_service.PriceRepository")
+@patch("app.services.pseudo_etf_service.AssetRepository")
+@patch("app.services.pseudo_etf_service.PseudoEtfRepository")
+async def test_add_constituents_goes_on_past_a_symbol_without_data(
+    MockPetfRepo, MockAssetRepo, MockPriceRepo, mock_sync
+):
+    db = AsyncMock()
+    etf = _make_etf()
+    assets = [_make_asset(5, "NODATA"), _make_asset(6, "AVAV")]
+    MockPetfRepo.return_value.save = AsyncMock(return_value=etf)
+    MockAssetRepo.return_value.get_by_ids = AsyncMock(return_value=assets)
+    MockPriceRepo.return_value.get_last_dates = AsyncMock(return_value={})
+    mock_sync.side_effect = [ValueError("No data"), 500]
+
+    with patch(_PATCH_GET_ETF, new_callable=AsyncMock, return_value=etf):
+        assert await add_constituents(db, etf_id=1, asset_ids=[5, 6]) is etf
+
+    mock_sync.assert_awaited_with(db, AssetRef.of(assets[1]), period="5y")
+
+
 @patch("app.services.pseudo_etf_service.PseudoEtfRepository")
 async def test_remove_constituent_not_found_raises_404(MockRepo):
     db = AsyncMock()

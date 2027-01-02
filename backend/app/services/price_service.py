@@ -268,5 +268,8 @@ async def get_detail(db: AsyncSession, asset: Asset | None, symbol: str, period:
 
 
 async def refresh_prices(db: AsyncSession, asset: Asset, period: str):
-    count = await sync_asset_prices(db, AssetRef.of(asset), period=period)
+    try:
+        count = await sync_asset_prices(db, AssetRef.of(asset), period=period)
+    except ValueError:
+        raise HTTPException(404, f"No price data available for {asset.symbol}")
     return {"symbol": asset.symbol, "synced": count}
