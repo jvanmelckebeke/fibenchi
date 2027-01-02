@@ -5,8 +5,10 @@ import logging
 from datetime import date, timedelta
 
 import pandas as pd
+from yahooquery.utils import convert_to_timestamp
 
 from app.services.yahoo._base import _YahooBase
+from app.services.yahoo._chart import read_chart
 from app.services.yahoo._parsers import PERIOD_MAP, normalize_date_index
 from app.services.yahoo.currency import _normalize_ohlcv_df, resolve_currency
 from app.services.yahoo.normalize import normalize_frame
@@ -15,29 +17,12 @@ from app.services.yahoo.rate_limit import check_crumb
 logger = logging.getLogger(__name__)
 
 
-def padded_history_frame(ticker, data, params: dict, symbols: list[str]) -> pd.DataFrame:
-    """``Ticker._historical_data_to_dataframe`` minus the KeyError.
-
-    yahooquery indexes ``data[symbol]`` for every requested symbol, so a
-    symbol Yahoo omitted *entirely* from the chart response — distinct from
-    the handled case of an error payload under the symbol's key — raises
-    KeyError and takes the whole batch down with it (staging 2026-08-05: an
-    omitted 2914.T aborted a full 82-symbol intraday sync; an omitted
-    IWDA.AS 500'd holdings-indicators). Padding the omitted symbols with an
-    empty payload makes yahooquery filter them like any other no-data
-    symbol, degrading one omission to one missing symbol.
-    """
-    if isinstance(data, dict):
-        missing = [s for s in symbols if s not in data]
-        if missing:
-            logger.warning(
-                "Yahoo chart response omitted %d/%d symbol(s): %s",
-                len(missing),
-                len(symbols),
-                ", ".join(sorted(missing)),
-            )
-            data = {**data, **{s: {} for s in missing}}
-    return ticker._historical_data_to_dataframe(data, params, True)
+def _range_params(start: date | None = None, end: date | None = None) -> dict:
+    """``period1``/``period2`` as ``Ticker.history`` computes them."""
+    return {
+        "period1": convert_to_timestamp(start),
+        "period2": convert_to_timestamp(end, start=False),
+    }
 
 
 class _HistoryMixin(_YahooBase):
@@ -63,37 +48,24 @@ class _HistoryMixin(_YahooBase):
         """
 
         def _fetch() -> pd.DataFrame:
-            ticker = self._ticker(symbol)
-            try:
-                if start and last:
-                    # Yahoo leaves the end of a range out.
-                    end = last + timedelta(days=1)
-                    df = ticker.history(start=str(start), end=str(end), interval=interval)
-                else:
-                    normalized = PERIOD_MAP.get(period.lower(), period)
-                    df = ticker.history(period=normalized, interval=interval)
-            except KeyError:
-                # Yahoo omitted the (only) symbol from its own chart response —
-                # for a single-symbol fetch that simply is "no data".
-                raise ValueError(f"No data found for {symbol}") from None
+            if start and last:
+                # Yahoo leaves the end of a range out.
+                params = _range_params(start, last + timedelta(days=1))
+            else:
+                normalized = PERIOD_MAP.get(period.lower(), period).lower()
+                params = _range_params() if normalized == "max" else {"range": normalized}
+            params["interval"] = interval.lower()
 
-            if isinstance(df, dict):
-                # Yahoo returns a per-symbol dict on error; check for crumb
-                check_crumb(df)
-                raise ValueError(f"No data found for {symbol}")
-            if df.empty:
+            replies = self._chart_reply(symbol, params)
+            check_crumb(replies)
+            chart = read_chart(self._ticker(symbol), symbol, replies[symbol], params)
+            if chart is None:
                 raise ValueError(f"No data found for {symbol}")
 
-            if isinstance(df.index, pd.MultiIndex):
-                df = df.reset_index().set_index("date")
-
-            quote_data = ticker.quotes
-            price_info = quote_data.get(symbol, {}) if isinstance(quote_data, dict) else {}
-            info = price_info if isinstance(price_info, dict) else {}
-            _, divisor = resolve_currency(info, symbol)
+            _, divisor = resolve_currency(chart.meta, symbol)
             if divisor is None:
                 raise ValueError(f"Unknown currency basis for {symbol} — Yahoo sent no currency")
-            df = _normalize_ohlcv_df(df, divisor)
+            df = _normalize_ohlcv_df(chart.frame, divisor)
             df = normalize_frame(df, symbol)
             return normalize_date_index(df)
 
@@ -121,36 +93,20 @@ class _HistoryMixin(_YahooBase):
         params = {"range": normalized.lower(), "interval": "1d"}
 
         def _fetch() -> dict[str, pd.DataFrame]:
-            # ``quotes`` is one batched HTTP call regardless of N, vs.
-            # ``price`` which fans out per symbol via quoteSummary. Without it,
-            # ``resolve_currency`` falls back to the venue and skips the ones
-            # it can't be sure of.
-            try:
-                price_data = self._reconnecting(lambda: self._ticker(symbols).quotes)
-            except Exception:
-                logger.warning("batch_history: quote request failed", exc_info=True)
-                price_data = {}
-
             data = self._charts(symbols, params)
             out: dict[str, pd.DataFrame] = {}
             for sym in symbols:
                 if sym not in data:
                     continue
                 try:
-                    # A frame per symbol, so one that can't be built costs only itself.
-                    hist = padded_history_frame(self._ticker(sym), {sym: data[sym]}, params, [sym])
-                    if hist.empty:
+                    chart = read_chart(self._ticker(sym), sym, data[sym], params)
+                    if chart is None:
                         continue
-                    if isinstance(hist.index, pd.MultiIndex):
-                        df = hist.loc[sym].copy()
-                    else:
-                        df = hist.copy()
-                    if df.empty or len(df) < 2:
+                    df = chart.frame
+                    if len(df) < 2:
                         logger.debug("batch_history: %s returned %d rows; skipping", sym, len(df))
                         continue
-                    info = price_data.get(sym, {}) if isinstance(price_data, dict) else {}
-                    info = info if isinstance(info, dict) else {}
-                    _, divisor = resolve_currency(info, sym)
+                    _, divisor = resolve_currency(chart.meta, sym)
                     if divisor is None:
                         logger.warning(
                             "batch_history: no currency for %s and its venue quotes in "

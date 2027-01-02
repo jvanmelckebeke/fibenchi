@@ -150,6 +150,20 @@ class YahooClient(
             logger.warning("Yahoo connection dropped, retrying with fresh session: %s", exc)
             return request()
 
+    def _chart_reply(self, symbol: str, params: dict) -> dict:
+        """One chart request, as ``{symbol: reply}``.
+
+        Raises when no reply for ``symbol`` arrives. Yahoo's error for a symbol
+        comes back as a string reply. ``Ticker.history`` is not used: it takes
+        no extra params such as ``includePrePost`` and drops the reply's
+        ``meta``, which names the currency and the timezone.
+        """
+        data = self._ticker(symbol)._get_data("chart", dict(params))
+        # yahooquery answers a body that isn't JSON with an ``error`` entry.
+        if symbol not in data:
+            raise ValueError(f"No data found for {symbol}: {data!r}")
+        return {symbol: data[symbol]}
+
     def _charts(self, symbols: list[str], params: dict) -> dict:
         """Raw chart replies by symbol, for the requests that arrived.
 
@@ -159,24 +173,12 @@ class YahooClient(
 
         Called from inside a :meth:`_call` fetch.
         """
-
-        def _request(symbol: str) -> dict:
-            # ``history`` can't pass extra params such as ``includePrePost``,
-            # and needs the raw reply padded before it builds a frame.
-            return self._ticker(symbol)._get_data("chart", dict(params))
-
         data: dict = {}
         for symbol in symbols:
             try:
-                reply = self._reconnecting(lambda: _request(symbol))
+                data.update(self._reconnecting(lambda: self._chart_reply(symbol, params)))
             except Exception as exc:
                 logger.warning("Yahoo chart request for %s failed; skipping: %r", symbol, exc)
-                continue
-            # yahooquery answers a body that isn't JSON with an ``error`` entry.
-            if symbol in reply:
-                data[symbol] = reply[symbol]
-            else:
-                logger.warning("Yahoo chart request for %s failed; skipping: %r", symbol, reply)
         check_crumb(data)
         return data
 
